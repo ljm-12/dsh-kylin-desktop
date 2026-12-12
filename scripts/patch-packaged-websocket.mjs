@@ -10,10 +10,17 @@ const diffFile = join(dirname(root), 'runtime-patches.diff')
 const records = JSON.parse(readFileSync(recordsFile, 'utf8'))
 let diff = readFileSync(diffFile, 'utf8')
 let count = 0
+let native = 0
 for (const file of readdirSync(root, { recursive: true })) {
   if (!file.endsWith('node_modules/ws/lib/sender.js')) continue
   const path = join(root, file)
   const original = readFileSync(path, 'utf8')
+  // Newer ws omits the empty payload in frame() before sendFrame runs.
+  if (original.includes('return dataLength ? [target, data] : [target];') &&
+      original.includes('if (!dataLength) return [target];')) {
+    native++
+    continue
+  }
   if (original.split(before).length !== 2 || original.includes(after)) {
     throw new Error(`Unsupported WebSocket sender runtime: ${file}`)
   }
@@ -30,7 +37,7 @@ for (const file of readdirSync(root, { recursive: true })) {
   diff += `--- a/${file}\n+++ b/${file}\n@@ -${index + 1},1 +${index + 1},1 @@\n-${lines[index]}\n+${lines[index].replace('list.length === 2', 'list.length === 2 && list[1].length !== 0')}\n`
   count++
 }
-if (!count) throw new Error('Missing packaged WebSocket sender runtime')
+if (!count && !native) throw new Error('Missing packaged WebSocket sender runtime')
 writeFileSync(recordsFile, JSON.stringify(records, null, 2) + '\n')
 writeFileSync(diffFile, diff)
-console.log(`WebSocket empty-frame compatibility: patched ${count} runtime module(s).`)
+console.log(`WebSocket empty-frame compatibility: patched ${count}, upstream fix present in ${native} module(s).`)

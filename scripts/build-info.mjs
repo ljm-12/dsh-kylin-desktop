@@ -17,6 +17,7 @@ try { execFileSync('git', ['-C', source, 'diff', '--no-index', '--', '/dev/null'
 catch (error) { if (error.status !== 1) throw error; cleanupDiff = error.stdout }
 writeFileSync(join(root, 'dist/UPSTREAM-PATCH.diff'), Buffer.concat([changes, cleanupDiff]))
 const target = join(source, 'apps/desktop/.desktop-build/targets/linux-arm64')
+const runtimePatches = JSON.parse(readFileSync(join(target, 'runtime-patches.json')))
 copyFileSync(join(target, 'runtime-patches.diff'), join(root, 'dist/RUNTIME-PATCH.diff'))
 writeFileSync(join(root, 'dist/BUILD-INFO.json'), JSON.stringify({
   sourceRepository: 'https://github.com/deepseek-ai/deepseek-harness',
@@ -36,7 +37,9 @@ writeFileSync(join(root, 'dist/BUILD-INFO.json'), JSON.stringify({
   electronVersion: createRequire(join(source, 'apps/desktop/package.json'))('electron/package.json').version,
   linuxProcessCleanup: 'graceful-host-shutdown-then-owned-descendants-term-kill-with-pid-reuse-check',
   linuxProcessCleanupSha256: hash(join(root, 'build/kylin-process-tree.ts')),
-  websocketCompatibility: 'omit-zero-length-payload-iovec-with-identical-frame-bytes',
+  websocketVersion: JSON.parse(readFileSync(join(target, 'dsh/node_modules/ws/package.json'))).version,
+  websocketCompatibility: runtimePatches.some(entry => entry.path.endsWith('node_modules/ws/lib/sender.js'))
+    ? 'kylin-empty-frame-patch' : 'upstream-empty-frame-fix',
   websocketCompatibilitySmoke: 'baseline-efault-first-ping-vs-30-fixed-ping-pong-cycles-and-data',
   platform: 'linux-arm64',
   launcherCompatibility: 'x11-when-display-present-gpu-disabled-by-default-explicit-sandbox-override',
@@ -50,5 +53,5 @@ writeFileSync(join(root, 'dist/BUILD-INFO.json'), JSON.stringify({
   })),
   upstreamPatchSha256: hash(join(root, 'dist/UPSTREAM-PATCH.diff')),
   runtimePatchSha256: hash(join(root, 'dist/RUNTIME-PATCH.diff')),
-  runtimePatches: JSON.parse(readFileSync(join(target, 'runtime-patches.json'))),
+  runtimePatches,
 }, null, 2) + '\n')
