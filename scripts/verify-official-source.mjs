@@ -6,6 +6,8 @@ import { readFileSync } from 'node:fs'
 import { patchLinuxTray } from './linux-tray-adapter.mjs'
 import { linuxWindowReplacements, patchLinuxWindow } from './linux-window-adapter.mjs'
 
+import { officeResolver, officeChange } from './patch-official-desktop.mjs'
+
 export const officialCommit = '9c2670d3bce5275e0d1610272958121af87787bb'
 export const allowedFiles = new Set([
   'apps/desktop/scripts/desktop-build-paths.mjs',
@@ -17,6 +19,7 @@ export const allowedFiles = new Set([
   'apps/desktop/scripts/retain-desktop-ci.ts',
   'apps/desktop/scripts/electron-builder-config.mjs',
   'apps/desktop/cli/dsh',
+  officeResolver,
   'apps/desktop/src/main.ts',
   'apps/desktop/src/preload-windows.ts',
   'apps/desktop/src/preload-platform.ts',
@@ -30,6 +33,11 @@ export function verifyOfficialSource(source) {
   assert.equal(git(['rev-parse', 'HEAD']), officialCommit, 'official source must use the pinned 0.2.2-rc.5 commit')
   const files = git(['diff', '--name-only', 'HEAD']).split('\n').filter(Boolean)
   assertAllowedChanges(files)
+  if (files.length) {
+    const original = execFileSync('git', ['-C', source, 'show', 'HEAD:' + officeResolver], { encoding: 'utf8' })
+    assert.equal(readFileSync(resolve(source, officeResolver), 'utf8'), original.replace(...officeChange),
+      'Only the missing Office engine check may change')
+  }
   for (const file of linuxWindowReplacements.keys()) {
     if (!files.includes(file)) continue
     const original = execFileSync('git', ['-C', source, 'show', `HEAD:${file}`], { encoding: 'utf8' })

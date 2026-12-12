@@ -4,7 +4,11 @@ import { pathToFileURL } from 'node:url'
 import { linuxTrayReplacements } from './linux-tray-adapter.mjs'
 import { linuxWindowReplacements } from './linux-window-adapter.mjs'
 
-// Extend build selectors, Linux tray and caption; all other behavior stays upstream.
+// RC.5 supplies its own resolver before LibreOfficeKit checks for a native engine.
+export const officeResolver = 'packages/document/office-kit/src/locate.ts'
+export const officeProbe = 'lstatSync(join(directory, name), { throwIfNoEntry: false })'
+export const officeChange = [officeProbe + ' !== undefined', officeProbe + ' != null']
+
 export function patchOfficialDesktop(root) {
   function edit(file, changes) {
     const path = resolve(root, file)
@@ -60,6 +64,7 @@ export function patchOfficialDesktop(root) {
     ['ELECTRON_RUN_AS_NODE=1 exec "$resources/../MacOS/DeepSeek Harness"',
       'export NODE_EXTRA_CA_CERTS="${NODE_EXTRA_CA_CERTS:-$resources/config/proxy-root-ca.crt}"\nELECTRON_RUN_AS_NODE=1 exec "$resources/../deepseek-harness-kylin.bin"'],
   ])
+  edit(officeResolver, [officeChange])
   edit('apps/desktop/src/main.ts', linuxTrayReplacements)
   for (const [file, changes] of linuxWindowReplacements) edit(file, changes)
   copyFileSync(new URL('../build/kylin-process-tree.ts', import.meta.url), resolve(root, 'apps/desktop/src/kylin-process-tree.ts'))
