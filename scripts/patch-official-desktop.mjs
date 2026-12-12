@@ -25,7 +25,10 @@ export function patchOfficialDesktop(root) {
   edit('apps/desktop/scripts/desktop-build-paths.d.mts', [
     ["import type { DesktopAutoUpdateTarget }", "import type { DesktopAutoUpdateTarget as OfficialDesktopTarget }"],
     ["export interface DesktopTargetBuildPaths", "type DesktopAutoUpdateTarget = OfficialDesktopTarget | 'linux-arm64'\n\nexport interface DesktopTargetBuildPaths"],
-    ["readonly platform: 'darwin' | 'win32'", "readonly platform: 'darwin' | 'win32' | 'linux'"],
+    // Official publishing callers pass only signed targets and cannot consume Linux.
+    ["export function desktopTargetPlatform(target: DesktopAutoUpdateTarget): {",
+      "export function desktopTargetPlatform<T extends DesktopAutoUpdateTarget>(target: T): {"],
+    ["readonly platform: 'darwin' | 'win32'", "readonly platform: T extends 'linux-arm64' ? 'linux' : 'darwin' | 'win32'"],
   ])
   edit('apps/desktop/scripts/prepare-runtime.ts', [
     ["platform === 'win32' ? 'electron.exe' : 'Electron.app/Contents/MacOS/Electron'", "platform === 'win32' ? 'electron.exe' : platform === 'linux' ? 'electron' : 'Electron.app/Contents/MacOS/Electron'"],
