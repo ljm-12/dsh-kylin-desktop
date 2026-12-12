@@ -34,7 +34,7 @@ const server = createServer()
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
 const port = server.address().port
 await new Promise(resolve => server.close(resolve))
-let output = '', socket, sequence = 0
+let rawOutput = '', socket, sequence = 0
 const pending = new Map()
 const transports = { opened:0, closed:0, errors:0, frames:0, events:0, eventClosed:0, eventErrors:0, replies:0, navigations:0 }
 const websocketRequests = new Set()
@@ -53,8 +53,11 @@ const child = spawn(join(app,'deepseek-harness-kylin'), [
   env:environment,
   stdio:['ignore','pipe','pipe'],
 })
-child.stdout.on('data', bytes => { output = (output + bytes).slice(-16000) })
-child.stderr.on('data', bytes => { output = (output + bytes).slice(-16000) })
+function diagnostics() {
+  return rawOutput.replace(/([?&]token=)[^&\s]+/gi, '$1[redacted]')
+}
+child.stdout.on('data', bytes => { rawOutput = (rawOutput + bytes).slice(-16000) })
+child.stderr.on('data', bytes => { rawOutput = (rawOutput + bytes).slice(-16000) })
 let spawnError
 child.on('error', error => { spawnError = error })
 function checkAlive() {
@@ -62,8 +65,8 @@ function checkAlive() {
   if (windowManagerError) throw windowManagerError
   assert.equal(windowManager.exitCode,null,'X11 window manager exited before desktop qualification')
   assert.equal(trayHost.exitCode,null,`StatusNotifier host exited: ${trayHostError}`)
-  assert.equal(child.exitCode, null, `Installed desktop exited early: ${output}`)
-  assert.equal(child.signalCode, null, `Installed desktop terminated early: ${output}`)
+  assert.equal(child.exitCode, null, `Installed desktop exited early: ${diagnostics()}`)
+  assert.equal(child.signalCode, null, `Installed desktop terminated early: ${diagnostics()}`)
   try { throw new Error('Official desktop startup failed: ' + readFileSync(diagnostic,'utf8')) }
   catch (error) { if (error.code !== 'ENOENT') throw error }
 }
@@ -86,7 +89,7 @@ try {
     if (debuggerUrl) break
     await delay(1000)
   }
-  assert.ok(debuggerUrl, `Official main process did not start its debug endpoint: ${output}`)
+  assert.ok(debuggerUrl, `Official main process did not start its debug endpoint: ${diagnostics()}`)
   socket = new WebSocket(debuggerUrl)
   await new Promise((resolve,reject) => {
     const timer = setTimeout(() => reject(new Error('CDP socket did not open')),10000)
@@ -152,7 +155,7 @@ try {
     if (state) break
     await delay(1000)
   }
-  assert.ok(state, `Official main did not display rendered controls: ${JSON.stringify(observations)}\n${output}`)
+  assert.ok(state, `Official main did not display rendered controls: ${JSON.stringify(observations)}\n${diagnostics()}`)
   // The welcome window is only onboarding. Exercise its official Skip action,
   // then qualify the actual workspace rather than accepting welcome as GUI health.
   if (state.url.startsWith('file://')) {
@@ -180,15 +183,12 @@ try {
     if (initial.ready === 'complete' && initial.visible === 'visible' && initial.text > 100 && transports.opened > 0 && transports.frames > 0 && transports.events > 0) break
     await delay(1000)
   }
-  assert.ok(initial?.text > 100 && transports.opened > 0 && transports.events > 0, `Workspace did not connect: ${JSON.stringify({initial,transports})}\n${output}`)
+  assert.ok(initial?.text > 100 && transports.opened > 0 && transports.events > 0, `Workspace did not connect: ${JSON.stringify({initial,transports})}\n${diagnostics()}`)
   observing = true
   // The installed launcher execs Electron, so its spawn PID owns the X11 window.
   assert.ok(child.pid > 0, 'Installed desktop process did not start')
   const x11 = args => execFileSync('xdotool',args,{encoding:'utf8',timeout:5000})
-  const windows = x11(['search','--onlyvisible','--pid',String(child.pid)]).trim().split('\n')
-  assert.equal(windows.length,1,'Expected exactly one visible official workspace window')
-  assert.match(windows[0],/^\d+$/,'Invalid native X11 window ID')
-  const windowId = windows[0]
+  await command('Page.bringToFront', {}, workspaceSession)
   const captionResult = await command('Runtime.evaluate', { expression: `JSON.stringify((() => {
     const root = document.documentElement;
     const overlay = navigator.windowControlsOverlay;
@@ -197,7 +197,7 @@ try {
     const buttons = Array.from(menu?.shadowRoot?.querySelectorAll('button') ?? []);
     return { platform: root.dataset.platform, caption: root.hasAttribute('data-windows-titlebar'),
       height: root.style.getPropertyValue('--dsh-windows-titlebar-height'),
-      overlay: overlay?.visible, rect: rect?.toJSON(), width: innerWidth,
+      overlay: overlay?.visible, rect: rect?.toJSON(), width: innerWidth, outerWidth, outerHeight, scale: devicePixelRatio,
       menus: buttons.map(button => ({ text: button.textContent, y: button.getBoundingClientRect().y,
         bottom: button.getBoundingClientRect().bottom })) };
   })())`, returnByValue: true }, workspaceSession)
@@ -211,6 +211,33 @@ try {
   assert.ok(caption.rect.height > 0 && caption.rect.height <= 40)
   assert.equal(caption.menus.length, 2, 'Integrated application/edit menus are missing')
   assert.ok(caption.menus.every(item => item.text && item.y >= 0 && item.bottom <= 40), 'Menus escaped the caption row')
+  // Electron can map auxiliary windows under the same PID. Match the actual
+  // workspace bounds in X11 pixels, allowing transient windows to disappear.
+  const width = Math.round(caption.outerWidth * caption.scale)
+  const height = Math.round(caption.outerHeight * caption.scale)
+  let windowId, candidates
+  for (let attempt = 0; attempt < 20; attempt++) {
+    checkAlive()
+    const ids = x11(['search', '--onlyvisible', '--pid', String(child.pid)]).trim().split('\n')
+    candidates = []
+    for (const id of ids) {
+      assert.match(id, /^\d+$/, 'Invalid native X11 window ID')
+      try {
+        const geometry = x11(['getwindowgeometry', '--shell', id])
+        const fields = Object.fromEntries(geometry.trim().split('\n').map(line => line.split('=')))
+        candidates.push({ id, width: Number(fields.WIDTH), height: Number(fields.HEIGHT) })
+      } catch (error) {
+        if (error.status !== 1) throw error
+      }
+    }
+    const matches = candidates.filter(item => item.width === width && item.height === height)
+    if (matches.length === 1) {
+      windowId = matches[0].id
+      break
+    }
+    await delay(250)
+  }
+  assert.ok(windowId, `Expected one matching workspace: ${JSON.stringify({ width, height, candidates })}`)
   const decorations = execFileSync('xprop', ['-id', windowId, '_MOTIF_WM_HINTS'], { encoding: 'utf8' })
   const hints = decorations.match(/=\s*(0x[\da-f]+|\d+),\s*(0x[\da-f]+|\d+),\s*(0x[\da-f]+|\d+)/i)
   assert.ok(hints && (Number(hints[1]) & 2) !== 0 && Number(hints[3]) === 0, 'System titlebar still decorates the workspace')
@@ -281,7 +308,7 @@ try {
   assert.equal(restored.result.value, 'visible', 'Show menu did not restore the workspace')
   trayAction('quit')
   for (let attempt = 0; attempt < 30 && child.exitCode === null; attempt++) await delay(500)
-  assert.equal(child.exitCode, 0, `Tray Quit did not stop the app cleanly: ${output}`)
+  assert.equal(child.exitCode, 0, `Tray Quit did not stop the app cleanly: ${diagnostics()}`)
   let groupExited = false
   for (let attempt = 0; attempt < 15; attempt++) {
     try { process.kill(-child.pid, 0) }
@@ -300,7 +327,7 @@ try {
   }
   assert.deepEqual(remaining, [], 'Tray Quit left detached desktop/Host workers behind')
   console.log('Installed launcher smoke passed: integrated caption + drag/maximize/minimize/close + CA + taskbar icon + StatusNotifier tray + click/menu restore + graceful menu quit + 60s mux/SSE', JSON.stringify(transports))
-} catch (error) { console.error(output); throw error }
+} catch (error) { console.error(diagnostics()); throw error }
 finally {
   windowManager.kill()
   trayHost.kill()
