@@ -9,18 +9,18 @@ export function patchOfficialDesktop(root) {
   function edit(file, changes) {
     const path = resolve(root, file)
     let source = readFileSync(path, 'utf8')
-    for (const [before, after] of changes) {
-      if (source.includes(after)) continue
-      if (!source.includes(before)) throw new Error(`Unsupported official source: ${file}: ${before}`)
-      source = source.replace(before, after)
+    for (const [before, after, count = 1] of changes) {
+      if (source.split(after).length === count + 1) continue
+      if (source.split(before).length !== count + 1) throw new Error(`Unsupported official source: ${file}: ${before}`)
+      source = source.replaceAll(before, () => after)
     }
     writeFileSync(path, source)
     console.log(`Kylin platform adapter: ${file}`)
   }
   edit('apps/desktop/scripts/desktop-build-paths.mjs', [
     ["new Set(['mac-arm64', 'mac-x64', 'win-x64'])", "new Set(['mac-arm64', 'mac-x64', 'win-x64', 'linux-arm64'])"],
-    ["target === 'win-x64' ? 'win32' : 'darwin'", "target === 'win-x64' ? 'win32' : target === 'linux-arm64' ? 'linux' : 'darwin'"],
-    ["target === 'mac-arm64' ? 'arm64' : 'x64'", "target.endsWith('-arm64') ? 'arm64' : 'x64'"],
+    ["'win-x64': { platform: 'win32', arch: 'x64' },",
+      "'win-x64': { platform: 'win32', arch: 'x64' },\n    'linux-arm64': { platform: 'linux', arch: 'arm64' },"],
   ])
   edit('apps/desktop/scripts/desktop-build-paths.d.mts', [
     ["import type { DesktopAutoUpdateTarget }", "import type { DesktopAutoUpdateTarget as OfficialDesktopTarget }"],
@@ -50,7 +50,7 @@ export function patchOfficialDesktop(root) {
   // Official signed-release retention has no Linux feed. Our workflow uploads the deb.
   edit('apps/desktop/scripts/retain-desktop-ci.ts', [
     ["const target = resolveDesktopBuildTarget(env)",
-      "const target = resolveDesktopBuildTarget(env)\n  if (target === 'linux-arm64') throw new Error('Linux packages use the Kylin artifact workflow')"],
+      "const target = resolveDesktopBuildTarget(env)\n  if (target === 'linux-arm64') throw new Error('Linux packages use the Kylin artifact workflow')", 2],
   ])
   // The official POSIX CLI launcher currently has a macOS bundle path.
   edit('apps/desktop/cli/dsh', [

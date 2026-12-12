@@ -30,6 +30,8 @@ test('Linux extension matches pinned official source and is idempotent',
         writeFileSync(join(root, file), original)
       }
       patchOfficialDesktop(root)
+      const retention = readFileSync(join(root, 'apps/desktop/scripts/retain-desktop-ci.ts'), 'utf8')
+      assert.equal(retention.match(/if \(target === 'linux-arm64'\)/g)?.length, 2)
       const once = files.map(file => readFileSync(join(root, file), 'utf8'))
       patchOfficialDesktop(root)
       assert.deepEqual(files.map(file => readFileSync(join(root, file), 'utf8')), once)

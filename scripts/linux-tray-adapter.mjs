@@ -25,8 +25,8 @@ export const linuxTrayReplacements = [
     "      event.preventDefault()\n      // A failed Linux tray must never leave an unreachable background process.\n      if (process.platform === 'linux' && tray === undefined) { app.quit(); return }\n      if (updateDialog.isOpen)",
   ],
   [
-    '.finally(() => { app.quit() })',
-    ".finally(async () => {\n        if (kylinProcesses !== undefined) {\n          try { await kylinProcesses.stop() }\n          catch (error) { console.error('desktop worker cleanup failed', error) }\n        }\n        app.quit()\n      })",
+    '.then(() => { app.quit() })',
+    ".then(async () => {\n        if (kylinProcesses !== undefined) {\n          try { await kylinProcesses.stop() }\n          catch (error) { console.error('desktop worker cleanup failed', error) }\n        }\n        app.quit()\n      })",
   ],
 ]
 

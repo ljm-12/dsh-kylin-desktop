@@ -68,6 +68,7 @@ test('Linux quit waits for official Host/storage teardown before reaping workers
       quitConfirmation: { dispose() {} }, backgroundNotice: undefined, tray: undefined, stopAccount: undefined,
       welcomeWindow: undefined, mainWindow: undefined, updateSchedule: { dispose() {} },
       updateDialog: { dispose() {} }, mandatoryUI: undefined, mandatoryPolicy: undefined, policyAuth: undefined,
+      stopOperationReports: async () => {}, operationJournal: undefined, disposeFileDrag: async () => {},
       backend: { close: () => host }, platformView: { dispose: () => Promise.resolve() },
       kylinProcesses: platform === 'linux' ? { stop: async () => { events.push('workers-stopped') } } : undefined,
       app: { quit: () => events.push('quit'), exit: code => events.push(`exit-${code}`) }, console }

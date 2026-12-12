@@ -16,7 +16,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           repository: deepseek-ai/deepseek-harness
-          ref: dsh-v0.2.1-rc.2
+          ref: dsh-v0.2.2-rc.5
           path: upstream
           persist-credentials: false
       - uses: actions/setup-node@v6
@@ -36,7 +36,7 @@ jobs:
           DSH_TEST_SOURCE: ${{ github.workspace }}/upstream
         run: |
           node --test tests/*.test.mjs
-          bash -n scripts/*.sh build/*.sh
+          for script in scripts/*.sh build/*.sh; do bash -n "$script"; done
       - name: Remove disposable trust material
         if: always()
         run: rm -f -- packaging/config/proxy-root-ca.crt "$RUNNER_TEMP/adapter-test-ca.key"

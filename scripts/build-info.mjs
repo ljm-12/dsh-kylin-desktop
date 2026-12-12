@@ -10,7 +10,7 @@ const hash = file => createHash('sha256').update(readFileSync(file)).digest('hex
 const ca = join(root, 'config/proxy-root-ca.crt')
 const certificates = validateProxyCaBundle(readFileSync(ca, 'utf8'))
 const version = JSON.parse(readFileSync(join(source, 'package.json'))).version
-const changes = execFileSync('git', ['-C', source, 'diff', '--binary'])
+const changes = execFileSync('git', ['-C', source, 'diff', '--binary', 'HEAD'])
 const changedFiles = verifyOfficialSource(source)
 let cleanupDiff
 try { execFileSync('git', ['-C', source, 'diff', '--no-index', '--', '/dev/null', 'apps/desktop/src/kylin-process-tree.ts']) }

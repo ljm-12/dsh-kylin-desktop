@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs'
 import { patchLinuxTray } from './linux-tray-adapter.mjs'
 import { linuxWindowReplacements, patchLinuxWindow } from './linux-window-adapter.mjs'
 
-export const officialCommit = '687f282e8625c6b8d11ff58211a90524be2e4317'
+export const officialCommit = '9c2670d3bce5275e0d1610272958121af87787bb'
 export const allowedFiles = new Set([
   'apps/desktop/scripts/desktop-build-paths.mjs',
   'apps/desktop/scripts/desktop-build-paths.d.mts',
@@ -27,7 +27,7 @@ export function assertAllowedChanges(files) {
 }
 export function verifyOfficialSource(source) {
   const git = args => execFileSync('git', ['-C', source, ...args], { encoding: 'utf8' }).trim()
-  assert.equal(git(['rev-parse', 'HEAD']), officialCommit, 'official source must use the pinned 0.2.1-rc.2 commit')
+  assert.equal(git(['rev-parse', 'HEAD']), officialCommit, 'official source must use the pinned 0.2.2-rc.5 commit')
   const files = git(['diff', '--name-only', 'HEAD']).split('\n').filter(Boolean)
   assertAllowedChanges(files)
   for (const file of linuxWindowReplacements.keys()) {

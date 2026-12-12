@@ -3,10 +3,11 @@ on:
   workflow_dispatch:
     inputs:
       dsh_ref:
-        description: Exact official dsh-v tag (adapter tested with dsh-v0.2.1-rc.2)
+        description: Exact official dsh-v tag (adapter tested with dsh-v0.2.2-rc.5)
         required: true
-        default: dsh-v0.2.1-rc.2
-        type: string
+        default: dsh-v0.2.2-rc.5
+        type: choice
+        options: [dsh-v0.2.2-rc.5]
 permissions:
   contents: read
 concurrency:
@@ -61,7 +62,7 @@ jobs:
           case "$DSH_REF" in dsh-v*) ;; *) exit 1 ;; esac
           test "$(git -C ../upstream describe --tags --exact-match)" = "$DSH_REF"
           node --test tests/*.test.mjs
-          bash -n scripts/*.sh build/*.sh
+          for script in scripts/*.sh build/*.sh; do bash -n "$script"; done
       - name: Build official Desktop with Kylin packaging adapter
         env:
           DSH_REF: ${{ inputs.dsh_ref }}

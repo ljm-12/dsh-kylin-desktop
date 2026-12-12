@@ -48,7 +48,7 @@ test('Linux and Windows keep application menus in the caption without a separate
     runInNewContext(refresh + '\nrefreshApplicationMenu()', {
       process: { platform }, darwin: platform === 'darwin', app: { name: 'DeepSeek Harness' },
       Menu: { buildFromTemplate: items => items, setApplicationMenu: items => { installed = items } },
-      devToolsItems: controls, applicationItems: () => [], platformMenus: () => [],
+      windowsDevToolsShortcuts: controls, devToolsF12Shortcut: {}, applicationItems: () => [], platformMenus: () => [],
       currentDesktopLocale: () => ({ messages: { application: '应用' } }),
       tray: { relabel: () => relabelled++ },
     })

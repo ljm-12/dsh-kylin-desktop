@@ -84,6 +84,7 @@ bash "$ROOT/scripts/verify-desktop-connection.sh" "$DSH_SOURCE_DIR" \
   "$DSH_SOURCE_DIR/apps/desktop/.desktop-build/targets/linux-arm64/electron/electron" "$APP"
 timeout 180s dbus-run-session -- xvfb-run -a --server-args='-screen 0 1600x1000x24' node "$ROOT/scripts/packaged-launcher-smoke.mjs" "$APP"
 dpkg-deb -e "$DEB" "$VERIFY/control"
-bash -n "$VERIFY/control/postinst" "$VERIFY/control/postrm"
+bash -n "$VERIFY/control/postinst"
+bash -n "$VERIFY/control/postrm"
 (cd "$ROOT/dist" && sha256sum "$(basename "$DEB")" BUILD-INFO.json UPSTREAM-PATCH.diff RUNTIME-PATCH.diff > SHA256SUMS)
 echo "Verified official Desktop ARM64 deb, $count ELF payloads, GLIBC <= 2.28, and proxy TLS trust."
