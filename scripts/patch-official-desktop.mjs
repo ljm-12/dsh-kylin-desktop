@@ -84,7 +84,20 @@ export function patchOfficialDesktop(root, sharpConfig = readSharpElectronArm64C
     ['const update = unsigned ? undefined : resolveDesktopAutoUpdateConfig(env, resolvedPlatform, resolvedArch)',
       "const update = unsigned || target === 'linux-arm64' ? undefined : resolveDesktopAutoUpdateConfig(env, resolvedPlatform, resolvedArch)"],
   ])
-  // Official signed-release retention has no Linux ARM64 feed. Our workflow uploads the deb.
+  // Official signed-release retention and auto-update package targets have no Linux ARM64 feed;
+  // our workflow uploads the Kylin ARM64 deb directly.
+  edit('apps/desktop/scripts/package-target.ts', [
+    ['export type DesktopPackageTargetName = DesktopBuildTarget',
+      "export type DesktopPackageTargetName = Exclude<DesktopBuildTarget, 'linux-arm64'>"],
+    ['  readonly name: DesktopBuildTarget',
+      '  readonly name: DesktopPackageTargetName'],
+    ['const TARGETS: Record<DesktopBuildTarget, DesktopPackageTarget> = {',
+      'const TARGETS: Record<DesktopPackageTargetName, DesktopPackageTarget> = {'],
+    ['function isTargetName(value: string): value is DesktopBuildTarget {',
+      'function isTargetName(value: string): value is DesktopPackageTargetName {'],
+    ['function hostTargetName(platform: NodeJS.Platform, arch: string): DesktopBuildTarget {',
+      'function hostTargetName(platform: NodeJS.Platform, arch: string): DesktopPackageTargetName {'],
+  ])
   edit('apps/desktop/scripts/retain-desktop-ci.ts', [
     ['const target = resolveDesktopBuildTarget(env)',
       "const target = resolveDesktopBuildTarget(env)\n  if (target === 'linux-arm64') throw new Error('Linux ARM64 packages use the Kylin artifact workflow')", 2],

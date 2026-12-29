@@ -20,6 +20,7 @@ test('Linux ARM64 extension matches pinned official 0.4.0-rc.1 source and is ide
         'apps/desktop/scripts/desktop-build-paths.mjs',
         'apps/desktop/scripts/desktop-build-paths.d.mts',
         'apps/desktop/scripts/electron-builder-config.mjs',
+        'apps/desktop/scripts/package-target.ts',
         'apps/desktop/scripts/retain-desktop-ci.ts',
         'apps/desktop/scripts/runtime-file-policy.ts',
         'apps/desktop/scripts/prepare-dsh.ts',

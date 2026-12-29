@@ -11,6 +11,7 @@ export const allowedFiles = new Set([
   'apps/desktop/scripts/desktop-build-paths.mjs',
   'apps/desktop/scripts/desktop-build-paths.d.mts',
   'apps/desktop/scripts/electron-builder-config.mjs',
+  'apps/desktop/scripts/package-target.ts',
   'apps/desktop/scripts/retain-desktop-ci.ts',
   'apps/desktop/scripts/runtime-file-policy.ts',
   'apps/desktop/scripts/prepare-dsh.ts',
