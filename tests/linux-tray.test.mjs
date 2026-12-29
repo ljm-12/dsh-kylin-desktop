@@ -14,45 +14,47 @@ const upstream = process.env.DSH_TEST_SOURCE
 const options = { skip: !upstream }
 const originalMain = () => readFileSync(join(upstream, 'apps/desktop/src/main.ts'), 'utf8')
 
-test('Linux close keeps work running with a tray and quits when tray creation failed', options, () => {
+test('official Linux close separates caption dismiss (tray hide/minimize) from compositor close (quit)', options, async () => {
   const source = patchLinuxTray(originalMain())
-  const start = source.indexOf("    window.on('close', (event) => {")
-  const handler = source.slice(start, source.indexOf("\n    if (process.platform === 'win32') {", start))
-  for (const platform of ['linux', 'win32', 'darwin']) {
-    for (const tray of [undefined, {}]) {
-      let close, hidden = 0, quit = 0, prevented = 0
-      const context = { process: { platform }, tray, quitting: false, shellInstallerOwnsQuit: false,
-        sessionEnding: false, backgroundNotice: undefined,
-        app: { quit: () => quit++ }, updateDialog: { isOpen: false },
-        window: { on: (_event, callback) => { close = callback }, isDestroyed: () => false },
-        hideMainWindow: () => hidden++ }
-      runInNewContext(stripTypeScriptTypes(handler), context)
-      close({ preventDefault: () => prevented++ })
-      assert.equal(prevented, 1)
-      assert.equal(hidden, platform === 'linux' && !tray ? 0 : 1)
-      assert.equal(quit, platform === 'linux' && !tray ? 1 : 0)
-      context.quitting = true
-      close({ preventDefault: () => prevented++ })
-      assert.equal(prevented, 1, 'Confirmed quit must let the window close normally')
+  const start = source.indexOf('  const pendingLinuxCloses = new WeakMap<BrowserWindow, symbol>()')
+  const end = source.indexOf('\n  const createMainWindow = (): BrowserWindow => {', start)
+  assert.ok(start > 0 && end > start)
+  const block = stripTypeScriptTypes(source.slice(start, end))
+  for (const registered of [true, false]) {
+    let closeHandler, captionHandler, hidden = 0, minimized = 0, quit = 0, prevented = 0
+    const frame = {}
+    const webContents = { mainFrame: frame }
+    const window = {
+      webContents,
+      on: (event, cb) => { if (event === 'close') closeHandler = cb },
+      once: () => {},
+      isDestroyed: () => false,
+      isMaximized: () => false,
+      hide: () => hidden++,
+      minimize: () => minimized++,
+      maximize: () => {},
+      unmaximize: () => {},
     }
-  }
-})
-
-test('Linux publishes a PNG taskbar icon without opting out of the taskbar', options, () => {
-  const source = patchLinuxTray(originalMain())
-  const start = source.indexOf('  const window = new BrowserWindow({')
-  const create = source.slice(start, source.indexOf('\n  window.webContents.setWindowOpenHandler', start))
-  for (const platform of ['linux', 'win32', 'darwin']) {
-    let supplied
-    runInNewContext(stripTypeScriptTypes(create), {
-      BrowserWindow: class { constructor(value) { supplied = value } },
-      process: { platform, resourcesPath: '/installed/resources' },
-      app: { isPackaged: true }, join, primary: true, preload: 'preload.cjs', show: false,
-      WINDOWS_TITLEBAR_HEIGHT: 36, chromeFallbackFill: () => '#ffffff',
-      nativeTheme: { shouldUseDarkColors: false },
-    })
-    assert.equal(supplied.icon, platform === 'linux' ? '/installed/resources/icon.png' : undefined)
-    assert.equal(supplied.skipTaskbar, platform === 'linux' ? false : undefined)
+    const context = {
+      quitting: false, shellInstallerOwnsQuit: false, sessionEnding: false, recovery: { active: false },
+      updateDialog: { isOpen: false, focus() {} }, desktopSettings: { linuxTrayEnabled: true },
+      tray: registered ? {} : undefined, mainWindow: window,
+      hasLinuxTrayHost: async () => registered, hasLinuxTrayItem: async () => registered,
+      createDesktopTray: () => { context.tray = {} },
+      DESKTOP_IPC: { linuxCaption: 'linux-caption' },
+      ipcMain: { on: (_channel, cb) => { captionHandler = cb }, removeListener: () => {} },
+      app: { quit: () => quit++ },
+    }
+    runInNewContext(`${block}\nbindLinuxClose(mainWindow, () => false);`, context)
+    captionHandler({ sender: webContents, senderFrame: frame }, 'dismiss')
+    await new Promise(resolve => setImmediate(resolve))
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(hidden, registered ? 1 : 0)
+    assert.equal(minimized, registered ? 0 : 1)
+    assert.equal(quit, 0)
+    closeHandler({ preventDefault: () => prevented++ })
+    assert.equal(prevented, 1)
+    assert.equal(quit, 1, 'Compositor close (Alt+F4) follows official Linux quit behavior')
   }
 })
 
@@ -68,6 +70,7 @@ test('Linux quit waits for official Host/storage teardown before reaping workers
       quitConfirmation: { dispose() {} }, backgroundNotice: undefined, tray: undefined, stopAccount: undefined,
       welcomeWindow: undefined, mainWindow: undefined, updateSchedule: { dispose() {} },
       updateDialog: { dispose() {} }, mandatoryUI: undefined, mandatoryPolicy: undefined, policyAuth: undefined,
+      stopOperationReports: async () => {}, operationJournal: undefined, disposeFileDrag: async () => {},
       backend: { close: () => host }, platformView: { dispose: () => Promise.resolve() },
       kylinProcesses: platform === 'linux' ? { stop: async () => { events.push('workers-stopped') } } : undefined,
       app: { quit: () => events.push('quit'), exit: code => events.push(`exit-${code}`) }, console }
@@ -107,7 +110,7 @@ test('upstream tray routes icon activation and menu actions through open and gra
   assert.equal(context.instance.destroyed, 1)
 })
 
-test('source gate rejects edits beyond the exact Linux shell adapters', options, () => {
+test('source gate rejects edits beyond the exact Kylin ARM64 adapters', options, () => {
   const root = mkdtempSync(join(tmpdir(), 'dsh-tray-source-gate-'))
   const source = join(root, 'source')
   try {
@@ -121,14 +124,12 @@ test('source gate rejects edits beyond the exact Linux shell adapters', options,
     writeFileSync(cleanup, originalCleanup)
     const main = join(source, 'apps/desktop/src/main.ts')
     writeFileSync(main, readFileSync(main, 'utf8') + '\n// unrelated change\n')
-    assert.throws(() => verifyOfficialSource(source), /exact Linux shell adapters/)
+    assert.throws(() => verifyOfficialSource(source), /exact Kylin worker-cleanup hook/)
     writeFileSync(main, readFileSync(main, 'utf8').replace('\n// unrelated change\n', ''))
-    for (const file of ['preload-windows.ts', 'preload-platform.ts']) {
-      const path = join(source, 'apps/desktop/src', file)
-      const original = readFileSync(path, 'utf8')
-      writeFileSync(path, original + '\n// unrelated preload change\n')
-      assert.throws(() => verifyOfficialSource(source), /exact Linux shell adapters/)
-      writeFileSync(path, original)
-    }
+    const preload = join(source, 'apps/desktop/src/preload-platform.ts')
+    const originalPreload = readFileSync(preload, 'utf8')
+    writeFileSync(preload, originalPreload + '\n// unrelated preload change\n')
+    assert.throws(() => verifyOfficialSource(source), /must remain unchanged/)
+    writeFileSync(preload, originalPreload)
   } finally { rmSync(root, { recursive: true, force: true }) }
 })

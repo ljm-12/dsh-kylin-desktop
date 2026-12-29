@@ -21,7 +21,7 @@ test -x "$APP/deepseek-harness-kylin.bin"
 PACKAGING_COMMIT="$(git -C "$ROOT" rev-parse HEAD)"
 ELECTRON_RUN_AS_NODE=1 "$APP/deepseek-harness-kylin.bin" -e '
 const fs = require("node:fs"), path = require("node:path"), assert = require("node:assert/strict");
-const [app, commit, revision, version] = process.argv.slice(1);
+const [app, root, commit, revision, version] = process.argv.slice(1);
 const {createRequire} = require("node:module");
 const upstreamRequire = createRequire(path.join(process.env.DSH_SOURCE_DIR,"apps/desktop/package.json"));
 assert.equal(process.versions.electron,upstreamRequire("electron/package.json").version,"official Electron was not packaged");
@@ -30,20 +30,25 @@ assert.equal(manifest.kylinBuild.packagingCommit, commit);
 assert.equal(manifest.kylinBuild.revision, revision);
 assert.equal(manifest.version,version);
 assert.equal(manifest.main,"lib/main.js");
-// Prove that this Electron still needs the one-line official Office ASAR fix.
-const absentNativeOffice = path.join(app,"resources/app.asar/dsh/node_modules/@deepseek-ai/libreoffice-kit-linux-arm64-glibc");
-assert.equal(fs.existsSync(absentNativeOffice),false,"expected the official Linux WASM fallback");
-const missingOfficeStatus = fs.lstatSync(absentNativeOffice,{throwIfNoEntry:false});
-assert.equal(missingOfficeStatus,null,"Electron ASAR behavior changed; review and remove the Office compatibility patch");
-assert.equal(missingOfficeStatus !== undefined,true,"original Office predicate must reproduce the false positive");
-assert.equal(missingOfficeStatus != null,false,"patched Office predicate must treat the missing engine as absent");
-console.log("Office ASAR compatibility required: actual packaged Electron returns null; original predicate misdetects missing native engine, fixed predicate permits official WASM fallback");
+// Verify native Linux ARM64 LibreOfficeKit, Landlock launcher, and sharp-electron are unpacked.
+const nativeOffice = path.join(app,"resources/app.asar.unpacked/dsh/node_modules/@deepseek-ai/libreoffice-kit-linux-arm64-glibc/prebuilds.json");
+assert.equal(fs.existsSync(nativeOffice),true,"expected unpacked native ARM64 LibreOfficeKit engine");
+const landlock = path.join(app,"resources/app.asar.unpacked/dsh/node_modules/@deepseek-ai/node-addon-system-linux-arm64/bin/landlock-run");
+assert.equal(fs.existsSync(landlock),true,"expected unpacked ARM64 Landlock launcher");
+const sharpConfig = JSON.parse(fs.readFileSync(path.join(root,"config/sharp-electron-arm64.json"),"utf8"));
+const sharpManifest = JSON.parse(fs.readFileSync(path.join(app,"resources/app.asar/dsh/node_modules/sharp/package.json"),"utf8"));
+assert.equal(sharpManifest.name, sharpConfig.name, "expected Electron-safe ARM64 sharp package");
+assert.equal(sharpManifest.version, sharpConfig.version, "unexpected ARM64 sharp package version");
+const sharpReleaseDir = path.join(app,"resources/app.asar.unpacked/dsh/node_modules/sharp/linux-arm64/sharp/src/build/Release");
+const sharpFiles = fs.readdirSync(sharpReleaseDir);
+assert.ok(sharpFiles.some(name => /^sharp-linux-arm64-.*\.node$/.test(name)), "missing unpacked ARM64 sharp addon");
+assert.ok(sharpFiles.some(name => /^libvips-cpp\.so\./.test(name)), "missing unpacked ARM64 libvips shared library");
 assert.equal(fs.existsSync(path.join(app,"resources/transport-diagnostics.cjs")),false,"temporary transport observer was packaged");
 assert.equal(fs.existsSync(path.join(app,"resources/app.asar/lib/kylin-main.mjs")),false,"temporary desktop entrypoint was packaged");
 assert.deepEqual(fs.readFileSync(path.join(app,"resources/app.asar/lib/main.js")),
   fs.readFileSync(path.join(process.env.DSH_SOURCE_DIR,"apps/desktop/lib/main.js")),"official desktop main changed");
 assert.deepEqual(fs.readFileSync(path.join(app,"resources/app.asar/lib/preload-app.cjs")),
-  fs.readFileSync(path.join(process.env.DSH_SOURCE_DIR,"apps/desktop/lib/preload-app.cjs")),"adapted caption preload changed");
+  fs.readFileSync(path.join(process.env.DSH_SOURCE_DIR,"apps/desktop/lib/preload-app.cjs")),"official caption preload changed");
 const client = fs.readFileSync(path.join(app,"resources/app.asar/dsh/node_modules/@deepseek-ai/dsh-client-connection/lib/client.browser.js"),"utf8");
 assert.doesNotMatch(client,/generation source failed:|stableGenerationMs/);
 for (const [name, sourcePath] of [["dsh-client-connection","packages/client/connection"], ["dsh-api-gateway","packages/api/gateway"]]) {
@@ -53,8 +58,8 @@ for (const [name, sourcePath] of [["dsh-client-connection","packages/client/conn
     assert.deepEqual(packaged,official,"packaged runtime differs from official compilation: "+name+"/"+entry);
   }
 }
-console.log("Verified packaged build identity and official Connection/Gateway bytes:",commit,revision);
-' "$APP" "$PACKAGING_COMMIT" "$DSH_BUILD_REVISION" "$VERSION"
+console.log("Verified packaged build identity, ARM64 native engines, and official Connection/Gateway bytes:",commit,revision);
+' "$APP" "$ROOT" "$PACKAGING_COMMIT" "$DSH_BUILD_REVISION" "$VERSION"
 cmp "$ROOT/build/kylin-launcher.sh" "$APP/deepseek-harness-kylin"
 ELECTRON_RUN_AS_NODE=1 "$APP/deepseek-harness-kylin.bin" \
   "$ROOT/scripts/websocket-compatibility-smoke.cjs" "$APP/resources/app.asar/dsh/node_modules/ws"
@@ -84,6 +89,7 @@ bash "$ROOT/scripts/verify-desktop-connection.sh" "$DSH_SOURCE_DIR" \
   "$DSH_SOURCE_DIR/apps/desktop/.desktop-build/targets/linux-arm64/electron/electron" "$APP"
 timeout 180s dbus-run-session -- xvfb-run -a --server-args='-screen 0 1600x1000x24' node "$ROOT/scripts/packaged-launcher-smoke.mjs" "$APP"
 dpkg-deb -e "$DEB" "$VERIFY/control"
-bash -n "$VERIFY/control/postinst" "$VERIFY/control/postrm"
+bash -n "$VERIFY/control/postinst"
+bash -n "$VERIFY/control/postrm"
 (cd "$ROOT/dist" && sha256sum "$(basename "$DEB")" BUILD-INFO.json UPSTREAM-PATCH.diff RUNTIME-PATCH.diff > SHA256SUMS)
 echo "Verified official Desktop ARM64 deb, $count ELF payloads, GLIBC <= 2.28, and proxy TLS trust."

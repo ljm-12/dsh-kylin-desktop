@@ -60,13 +60,18 @@ async function run() {
     const profile = join(scratch, 'home/profiles/desktop')
     createPluginProfile(profile)
     writeFileSync(join(profile, 'cordis.patch.yml'), '- id: webserver\n  config:\n    host: 127.0.0.1\n    port: 0\n')
-    host = new DesktopHostProcess(hostExecutable, runtime, profile, undefined,
-      { ...process.env, DSH_HOME: join(scratch, 'home'), NODE_OPTIONS: '' },
-      error => { fatal = error }, join(resourcesRuntime, 'primary-runtime'),
-      { pnpm: join(resourcesRuntime, 'primary-runtime/dependencies/pnpm/bin/pnpm.mjs'), nodeBin: join(resourcesRuntime, 'bin') })
+    host = new DesktopHostProcess(hostExecutable, runtime, profile, {
+      environment: { ...process.env, DSH_HOME: join(scratch, 'home'), NODE_OPTIONS: '' },
+      primaryRuntime: join(resourcesRuntime, 'primary-runtime'),
+      packageManager: {
+        pnpm: join(resourcesRuntime, 'primary-runtime/dependencies/pnpm/bin/pnpm.mjs'),
+        nodeBin: join(resourcesRuntime, 'bin'),
+      },
+      onFailure: error => { fatal = error },
+    })
     const ready = await host.start()
     const origin = new URL(ready.url).origin
-    const cookie = await web.authenticateWebHost(ready.url)
+    const cookie = ready.authenticationCookie
     console.log('Official page connection smoke: real Host ready', packaged ? 'final ASAR payload' : 'materialized payload')
     const preload = join(scratch, 'boot.cjs')
     writeFileSync(preload, `const {contextBridge,ipcRenderer}=require('electron');

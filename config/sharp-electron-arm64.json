@@ -1,0 +1,11 @@
+{
+  "name": "@dsh-kylin/sharp-electron-arm64",
+  "version": "0.35.4-electron.1",
+  "releaseTag": "sharp-electron-arm64-0.35.4-electron.1",
+  "url": "https://github.com/ljm-12/dsh-kylin-desktop/releases/download/sharp-electron-arm64-0.35.4-electron.1/sharp-electron-linux-arm64-0.35.4-electron.1.tgz",
+  "integrity": "PENDING_PREBUILD_WORKFLOW",
+  "sharpElectronRepository": "https://github.com/janhapke/sharp-electron",
+  "sharpElectronCommit": "f7afa507bfc6975bad73ed9c6a8ee5c3be88b848",
+  "electronTestVersion": "44.11.5",
+  "glibcMaximum": "2.28"
+}

@@ -11,11 +11,19 @@ const file = join(process.argv[2],'lib/sender.js')
 const patched = readFileSync(file,'utf8')
 const before = 'if (list.length === 2) {\n      this._socket.cork();'
 const after = 'if (list.length === 2 && list[1].length !== 0) {\n      this._socket.cork();'
-assert.equal(patched.split(after).length,2,'packaged ws compatibility patch missing')
+const upstreamFix = patched.includes('return dataLength ? [target, data] : [target];') &&
+  patched.includes('if (!dataLength) return [target];')
+assert.ok(upstreamFix || patched.includes(after), 'missing WebSocket empty-frame fix')
+console.log('Testing ws', ws.VERSION ?? require(join(process.argv[2], 'package.json')).version,
+  upstreamFix ? 'upstream fix' : 'Kylin patch')
 const reference = new Module(file,module)
 reference.filename = file
 reference.paths = Module._nodeModulePaths(join(process.argv[2],'lib'))
-reference._compile(patched.replace(after,before),file)
+// Reconstruct the old two-buffer framing only in the negative control.
+const legacy = patched.replace(after, before)
+  .replace('return dataLength ? [target, data] : [target];', 'return [target, data];')
+  .replace('if (!dataLength) return [target];', '')
+reference._compile(legacy, file)
 const OriginalSender = reference.exports
 const fault = () => Object.assign(new Error('injected zero-length iovec failure'),{code:'EFAULT',syscall:'write'})
 
@@ -38,7 +46,7 @@ async function sendFrame(Sender,payload,opcode,mask,rejectEmpty) {
 }
 async function wireBytes() {
   const original = await sendFrame(OriginalSender,Buffer.alloc(0),9,false,true)
-  assert.equal(original.error.code,'EFAULT','baseline must reproduce empty Ping writev failure')
+  assert.equal(original.error?.code,'EFAULT','baseline must reproduce empty Ping writev failure')
   for (const opcode of [1,2,8,9,10]) {
     for (const mask of [false,true]) {
       for (const payload of [Buffer.alloc(0),Buffer.from('payload'),'', '中文']) {
@@ -65,7 +73,7 @@ async function connection(baseline) {
     carrier.on('error',error=>{tcpError=error;carrier.destroy()})
     server.handleUpgrade(request,carrier,head,socket=> {
       accepted=socket
-      if (baseline) socket._sender.sendFrame=OriginalSender.prototype.sendFrame
+      if (baseline) socket._sender = new OriginalSender(carrier, socket._extensions)
       socket.on('pong',()=>pongs++)
       socket.on('close',code=>{closeCode=code})
       server.emit('connection',socket,request)
@@ -117,5 +125,7 @@ async function connection(baseline) {
     await new Promise(resolve=>http.close(resolve))
   }
 }
+const timeout = setTimeout(() => { console.error('WebSocket smoke timed out'); process.exit(1) }, 60000)
 ;(async()=>{await wireBytes();await connection(true);await connection(false)})()
+  .finally(() => clearTimeout(timeout))
   .catch(error=>{console.error(error);process.exitCode=1})

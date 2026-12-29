@@ -38,16 +38,17 @@ export class KylinProcessTree {
   private readonly root: number
   constructor(root = process.pid) {
     this.root = root
-    this.capture()
-    this.timer = setInterval(() => this.capture(), 200)
+    this.capture(false)
+    this.timer = setInterval(() => this.capture(false), 200)
     this.timer.unref()
   }
 
-  private capture(): LinuxProcess[] {
+  private capture(collectWorkers = true): LinuxProcess[] {
     const current = processes()
     const parents = new Set([this.root])
     for (const [pid, known] of this.owned) {
       if (current.get(pid)?.started === known.started) parents.add(pid)
+      else this.owned.delete(pid)
     }
     let changed = true
     while (changed) {
@@ -60,6 +61,7 @@ export class KylinProcessTree {
         }
       }
     }
+    if (!collectWorkers) return []
     return [...this.owned.values()].filter(item => {
       const live = current.get(item.pid)
       // Electron must close its renderer/GPU/zygote itself; killing them while

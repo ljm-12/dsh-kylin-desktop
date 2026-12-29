@@ -7,7 +7,7 @@ const root = resolve(fileURLToPath(new URL('..', import.meta.url)))
 const upstream = process.env.DSH_SOURCE_DIR
 if (!upstream) throw new Error('DSH_SOURCE_DIR must identify the pinned official checkout')
 const { createElectronBuilderConfig } = await import(join(upstream, 'apps/desktop/scripts/electron-builder-config.mjs'))
-const config = createElectronBuilderConfig(process.env, 'linux', 'arm64')
+const { toolsets: _toolsets, ...config } = createElectronBuilderConfig(process.env, 'linux', 'arm64')
 const require = createRequire(join(upstream, 'apps/desktop/package.json'))
 const { version: electronVersion } = require('electron/package.json')
 const packagingCommit = execFileSync('git', ['-C', root, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
@@ -36,6 +36,8 @@ export default {
   ],
   linux: {
     ...config.linux,
+    syncDesktopName: false,
+    executableName: 'deepseek-harness-kylin',
     icon: join(upstream, 'apps/desktop/resources/icon-windows.png'),
     maintainer: 'Kylin Desktop Maintainer <root@localhost>',
     target: [{ target: 'deb', arch: ['arm64'] }],
