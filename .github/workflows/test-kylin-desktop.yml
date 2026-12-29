@@ -36,7 +36,7 @@ jobs:
           DSH_TEST_SOURCE: ${{ github.workspace }}/upstream
         run: |
           node --test tests/*.test.mjs
-          for script in scripts/*.sh build/*.sh; do bash -n "$script"; done
+          for script in scripts/*.sh build/*.sh build/qaxbrowser-mcp/*.sh; do bash -n "$script"; done
       - name: Remove disposable trust material
         if: always()
         run: rm -f -- packaging/config/proxy-root-ca.crt "$RUNNER_TEMP/adapter-test-ca.key"

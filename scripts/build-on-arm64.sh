@@ -78,7 +78,7 @@ ELECTRON_RUN_AS_NODE=1 "$TARGET/electron/electron" \
 # (covers pnpm, koffi, sharp-electron, html, node-pty, ripgrep, and native Office conversion).
 corepack pnpm exec tsx "$ROOT/scripts/verify-prepared-runtime.ts"
 bash "$ROOT/scripts/verify-desktop-connection.sh" "$SOURCE_DIR" "$TARGET/electron/electron"
-chmod 755 "$ROOT/build/"*.sh
+chmod 755 "$ROOT/build/"*.sh "$ROOT/build/qaxbrowser-mcp/"*.sh
 corepack pnpm --dir apps/desktop exec electron-builder --linux --arm64 --dir \
   --config "$ROOT/scripts/kylin-builder.config.mjs" --publish never
 APP="$ROOT/dist/linux-arm64-unpacked"

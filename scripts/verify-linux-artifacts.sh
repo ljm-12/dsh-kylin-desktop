@@ -17,6 +17,9 @@ test -f "$APP/resources/app.asar"
 test -f "$APP/resources/runtime/primary-runtime/runtime.json"
 test -f "$APP/resources/runtime/cli/bin/dsh"
 test -f "$APP/resources/kylin-launcher.sh"
+test -f "$APP/resources/qaxbrowser-mcp/qaxbrowser-mcp.mjs"
+test -x "$APP/resources/qaxbrowser-mcp/dsh-qaxbrowser-mcp.sh"
+test -x "$APP/resources/qaxbrowser-mcp/launch-qaxbrowser-debug.sh"
 test -x "$APP/deepseek-harness-kylin.bin"
 PACKAGING_COMMIT="$(git -C "$ROOT" rev-parse HEAD)"
 ELECTRON_RUN_AS_NODE=1 "$APP/deepseek-harness-kylin.bin" -e '
@@ -61,6 +64,21 @@ for (const [name, sourcePath] of [["dsh-client-connection","packages/client/conn
 console.log("Verified packaged build identity, ARM64 native engines, and official Connection/Gateway bytes:",commit,revision);
 ' "$APP" "$ROOT" "$PACKAGING_COMMIT" "$DSH_BUILD_REVISION" "$VERSION"
 cmp "$ROOT/build/kylin-launcher.sh" "$APP/deepseek-harness-kylin"
+node -e '
+const assert = require("node:assert/strict");
+const { execFileSync } = require("node:child_process");
+const input = [
+  JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "verify", version: "1.0" } } }),
+  JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }),
+].join("\n") + "\n";
+const stdout = execFileSync(process.argv[1], [], { input, encoding: "utf8", timeout: 15000 });
+const replies = stdout.trim().split("\n").map(line => JSON.parse(line));
+assert.equal(replies.length, 2);
+assert.equal(replies[0].result.serverInfo.name, "dsh-qaxbrowser-mcp");
+assert.ok(replies[1].result.tools.some(t => t.name === "browser_snapshot"));
+assert.ok(replies[1].result.tools.some(t => t.name === "browser_screenshot"));
+console.log("Verified bundled offline QiAnXin CDP MCP server:", replies[1].result.tools.length, "tools");
+' "$APP/resources/qaxbrowser-mcp/dsh-qaxbrowser-mcp.sh"
 ELECTRON_RUN_AS_NODE=1 "$APP/deepseek-harness-kylin.bin" \
   "$ROOT/scripts/websocket-compatibility-smoke.cjs" "$APP/resources/app.asar/dsh/node_modules/ws"
 cmp "$ROOT/config/proxy-root-ca.crt" "$APP/resources/config/proxy-root-ca.crt"

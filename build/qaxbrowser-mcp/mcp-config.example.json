@@ -1,0 +1,10 @@
+{
+  "qaxbrowser": {
+    "transport": "stdio",
+    "command": "dsh-qaxbrowser-mcp",
+    "args": [],
+    "env": {
+      "DSH_QAX_CDP_PORT": "9222"
+    }
+  }
+}

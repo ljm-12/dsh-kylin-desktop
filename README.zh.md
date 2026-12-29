@@ -10,11 +10,13 @@
 
 官方 `0.4.0-rc.1` 已内置 `linux-x64` AppImage 桌面端支持。本仓库将其扩展到 `linux-arm64` Debian 安装包（`.deb`），并确保全部原生二进制满足 `GLIBC <= 2.28`：
 
-* **源码门禁最小化**：仅允许修改 7 个官方构建/CLI 脚本（`desktop-build-paths.mjs`、`desktop-build-paths.d.mts`、`electron-builder-config.mjs`、`retain-desktop-ci.ts`、`runtime-file-policy.ts`、`prepare-dsh.ts`、`cli/dsh`），以及 `apps/desktop/src/main.ts` 中的退出后子进程清理钩子和字节校验的 `apps/desktop/src/kylin-process-tree.ts`。打包后的 `dsh-client-connection` 与 `dsh-api-gateway` 必须与官方编译产物逐字节一致。
+* **源码门禁最小化**：仅允许修改 8 个官方构建/CLI 脚本（`desktop-build-paths.mjs`、`desktop-build-paths.d.mts`、`electron-builder-config.mjs`、`package-target.ts`、`retain-desktop-ci.ts`、`runtime-file-policy.ts`、`prepare-dsh.ts`、`cli/dsh`），以及 `apps/desktop/src/main.ts` 中的退出后子进程清理钩子和字节校验的 `apps/desktop/src/kylin-process-tree.ts`。打包后的 `dsh-client-connection` 与 `dsh-api-gateway` 必须与官方编译产物逐字节一致。
 * **Linux ARM64 版 `sharp-electron`（解决 `electron/electron#46323`）**：官方 `sharp` 的 `libvips-cpp.so` 导出全局 GLib 符号，会在 Linux Electron 解码图片时触发段错误；上游仅对 `linux-x64` 替换了 `@janhapke/sharp-electron`。本仓库通过独立的 [Build sharp-electron Linux ARM64](.github/workflows/build-sharp-electron-arm64.yml) 工作流，在 Rocky Linux 8（GLIBC 2.28）容器中使用 `janhapke/sharp-electron` 补丁预编译 ARM64 归档并发布到 GitHub Release，将固定 URL 与 SHA-512 校验和锁定在 [config/sharp-electron-arm64.json](config/sharp-electron-arm64.json) 中，打包时直接校验拉取。
 * **原生 ARM64 Office 引擎与 `node-pty`**：`0.4.0-rc.1` 已自带原生 `@deepseek-ai/libreoffice-kit-linux-arm64-glibc@0.2.4`（`GLIBC <= 2.28`），不再需要旧版 WASM 回退与 ASAR 补丁。`node-pty@1.2.0-beta.15` 预编译二进制满足 `GLIBC <= 2.28` 时直接复用，否则自动在 `manylinux_2_28_aarch64` 容器重编。`landlock-run` 的 ASAR 解包规则已扩展至全部 `linux-*` 架构。
 * **WebSocket 空帧兼容**：麒麟 V10 SP1 在发送空 Ping 的 `[header, empty]` `writev` 时会报 `EFAULT / write`。当打包的 `ws`（`8.21.3`）未包含上游空帧修复时，`scripts/patch-packaged-websocket.mjs` 省略零长度载荷 iovec 并保持线缆字节完全一致，改动记录在 `BUILD-INFO.json` 与 `RUNTIME-PATCH.diff` 中。
 * **跟随官方 Linux 交互 + 麒麟进程树清理**：跟随 `0.4.0-rc.1` 官方行为（`frame: false` 自绘 40px 标题栏 `−` / `□` / `×`，点击 `×` 最小化到托盘或任务栏，`Alt+F4` 退出，Electron 版本沿用上游锁定的 `44.11.5`），并在 `finishQuit()` 完成官方 Host/存储收尾后由 `KylinProcessTree` 清理残留的脱离式工作进程（含 PID 复用防护）。
+
+* **奇安信可信浏览器离线控制（Chrome 102 / CDP 1.3 MCP）**：安装包内置零第三方依赖的离线 MCP 服务（`/usr/bin/dsh-qaxbrowser-mcp`）与本机调试启动脚本（`/usr/bin/qaxbrowser-dsh-debug`），直接使用桌面自带 Node 24 运行、无需安装浏览器扩展、不修改官方核心源码，兼容奇安信可信浏览器 `Chrome/102.0.5005.200` 及更高内核。详细配置见 [build/qaxbrowser-mcp/README.zh.md](build/qaxbrowser-mcp/README.zh.md)。
 
 ## 公共代理 CA 注入
 
@@ -32,7 +34,7 @@
 ```bash
 DSH_PROXY_CA_CERT_FILE=/path/to/proxy-ca-bundle.crt node scripts/prepare-proxy-ca.mjs
 DSH_TEST_SOURCE=/path/to/pinned/official/checkout node --test tests/*.test.mjs
-for script in scripts/*.sh build/*.sh; do bash -n "$script"; done
+for script in scripts/*.sh build/*.sh build/qaxbrowser-mcp/*.sh; do bash -n "$script"; done
 ```
 
 ## 麒麟 V10 SP1 ARM64 目标机安装与验收

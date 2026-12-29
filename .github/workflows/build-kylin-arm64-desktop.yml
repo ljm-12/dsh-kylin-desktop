@@ -62,7 +62,7 @@ jobs:
           case "$DSH_REF" in dsh-v*) ;; *) exit 1 ;; esac
           test "$(git -C ../upstream describe --tags --exact-match)" = "$DSH_REF"
           node --test tests/*.test.mjs
-          for script in scripts/*.sh build/*.sh; do bash -n "$script"; done
+          for script in scripts/*.sh build/*.sh build/qaxbrowser-mcp/*.sh; do bash -n "$script"; done
       - name: Build official Desktop with Kylin packaging adapter
         env:
           DSH_REF: ${{ inputs.dsh_ref }}

@@ -33,6 +33,7 @@ export default {
     ...config.extraResources,
     { from: join(root, 'config/proxy-root-ca.crt'), to: 'config/proxy-root-ca.crt' },
     { from: join(root, 'build/kylin-launcher.sh'), to: 'kylin-launcher.sh' },
+    { from: join(root, 'build/qaxbrowser-mcp'), to: 'qaxbrowser-mcp' },
   ],
   linux: {
     ...config.linux,

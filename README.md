@@ -10,11 +10,13 @@ This repository adds no custom plugins or replacement product features. The targ
 
 Upstream `0.4.0-rc.1` already ships official Linux desktop support for `linux-x64` AppImage. This repository extends the build selectors and packaging scripts to `linux-arm64` Debian packages (`.deb`) while keeping GLIBC `<= 2.28`:
 
-* **Build target & unpack extensions**: A strict source gate allows changes to only 7 official build/CLI files (`desktop-build-paths.mjs`, `desktop-build-paths.d.mts`, `electron-builder-config.mjs`, `retain-desktop-ci.ts`, `runtime-file-policy.ts`, `prepare-dsh.ts`, `cli/dsh`), one exact post-Host worker cleanup hook in `apps/desktop/src/main.ts`, and the byte-checked `apps/desktop/src/kylin-process-tree.ts`. Packaged `dsh-client-connection` and `dsh-api-gateway` bundles must byte-match the official compilation.
+* **Build target & unpack extensions**: A strict source gate allows changes to only 8 official build/CLI files (`desktop-build-paths.mjs`, `desktop-build-paths.d.mts`, `electron-builder-config.mjs`, `package-target.ts`, `retain-desktop-ci.ts`, `runtime-file-policy.ts`, `prepare-dsh.ts`, `cli/dsh`), one exact post-Host worker cleanup hook in `apps/desktop/src/main.ts`, and the byte-checked `apps/desktop/src/kylin-process-tree.ts`. Packaged `dsh-client-connection` and `dsh-api-gateway` bundles must byte-match the official compilation.
 * **Electron-safe `sharp` for Linux ARM64 (`electron/electron#46323`)**: Upstream replaces `sharp` on `linux-x64` with `@janhapke/sharp-electron` because stock `libvips-cpp.so` exports global GLib symbols that collide with Linux Electron's system GLib and segfault on image decode. Because `@janhapke/sharp-electron` only ships `linux-x64`, [Build sharp-electron Linux ARM64](.github/workflows/build-sharp-electron-arm64.yml) prebuilds an ARM64 Rocky Linux 8 (`GLIBC <= 2.28`) tarball from `janhapke/sharp-electron` and publishes it to a GitHub Release. Its exact URL and SHA-512 SRI are pinned in [config/sharp-electron-arm64.json](config/sharp-electron-arm64.json) and verified during `prepare:dsh`.
 * **Native ARM64 LibreOfficeKit & node-pty**: `0.4.0-rc.1` ships native `@deepseek-ai/libreoffice-kit-linux-arm64-glibc@0.2.4` (`GLIBC <= 2.28`) unpacked beside `app.asar`, replacing the old WASM fallback and Office ASAR patch. `node-pty@1.2.0-beta.15`'s ARM64 N-API prebuild is checked for `GLIBC <= 2.28` and only rebuilt inside `manylinux_2_28_aarch64` if needed. `landlock-run` is unpacked for all `linux-*` targets.
 * **WebSocket empty-frame compatibility**: Kylin V10 SP1 reports `EFAULT / write` on empty Ping `[header, empty]` `writev` calls. When the packaged `ws` (`8.21.3`) lacks an upstream empty-frame omission, `scripts/patch-packaged-websocket.mjs` omits the zero-length payload iovec while preserving identical frame bytes, recorded in `BUILD-INFO.json` and `RUNTIME-PATCH.diff`.
 * **Official Linux shell + Kylin worker cleanup**: Follows official `0.4.0-rc.1` Linux behavior (`frame: false` with custom caption buttons `−` / `□` / `×`, caption `×` dismisses to StatusNotifier tray or minimizes, compositor close / `Alt+F4` quits, Electron `44.11.5` from upstream lockfile). After upstream Host/storage teardown in `finishQuit()`, `KylinProcessTree` reaps any remaining owned detached workers with PID-reuse protection.
+
+* **Offline QiAnXin Browser CDP 1.3 MCP (`Chrome/102` compatible)**: Bundles a zero-dependency stdio MCP server (`/usr/bin/dsh-qaxbrowser-mcp`) and local-only debug launcher (`/usr/bin/qaxbrowser-dsh-debug`) running on the packaged Node 24 runtime, requiring no browser extensions and zero upstream source edits. See [build/qaxbrowser-mcp/README.zh.md](build/qaxbrowser-mcp/README.zh.md).
 
 ## Public proxy CA
 
@@ -32,7 +34,7 @@ Local adapter validation:
 ```bash
 DSH_PROXY_CA_CERT_FILE=/path/to/proxy-ca-bundle.crt node scripts/prepare-proxy-ca.mjs
 DSH_TEST_SOURCE=/path/to/pinned/official/checkout node --test tests/*.test.mjs
-for script in scripts/*.sh build/*.sh; do bash -n "$script"; done
+for script in scripts/*.sh build/*.sh build/qaxbrowser-mcp/*.sh; do bash -n "$script"; done
 ```
 
 Full local ARM64 packaging:

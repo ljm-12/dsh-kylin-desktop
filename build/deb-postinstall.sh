@@ -6,6 +6,9 @@ test -x "$APP_DIR/deepseek-harness-kylin"
 ln -sfn "$APP_DIR/deepseek-harness-kylin" /usr/bin/deepseek-harness-kylin
 ln -sfn "$APP_DIR/deepseek-harness-kylin" /usr/bin/dsh-intranet
 chmod 755 "$APP_DIR/resources/runtime/cli/bin/dsh"
+chmod 755 "$APP_DIR/resources/qaxbrowser-mcp/dsh-qaxbrowser-mcp.sh" "$APP_DIR/resources/qaxbrowser-mcp/launch-qaxbrowser-debug.sh"
+ln -sfn "$APP_DIR/resources/qaxbrowser-mcp/dsh-qaxbrowser-mcp.sh" /usr/bin/dsh-qaxbrowser-mcp
+ln -sfn "$APP_DIR/resources/qaxbrowser-mcp/launch-qaxbrowser-debug.sh" /usr/bin/qaxbrowser-dsh-debug
 if [[ ! -e /usr/bin/dsh && ! -L /usr/bin/dsh ]] || \
   [[ -L /usr/bin/dsh && "$(readlink /usr/bin/dsh)" == "$APP_DIR/"* ]]; then
   ln -sfn "$APP_DIR/resources/runtime/cli/bin/dsh" /usr/bin/dsh

@@ -37,6 +37,7 @@ writeFileSync(join(root, 'dist/BUILD-INFO.json'), JSON.stringify({
   desktopConnectionSmoke: 'materialized-and-final-asar-official-page-and-host-60s-unified-remote-mux',
   desktopLauncherSmoke: 'final-deb-official-linux-caption-drag-maximize-minimize-60s-remote-mux-taskbar-icon-status-notifier-tray-dismiss-restore-menu-quit',
   linuxTray: 'official-status-notifier-tray-with-kylin-worker-cleanup',
+  qaxBrowserMcp: 'bundled-offline-cdp-1.3-chrome-102-mcp-stdio-server',
   officeEngine: 'official-native-libreoffice-kit-linux-arm64-glibc',
   sharpElectronArm64: {
     name: sharpElectronArm64.name,
