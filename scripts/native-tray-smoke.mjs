@@ -37,6 +37,14 @@ try {
     .replace(/^import.*$/mg, '').replaceAll('export async function', 'async function')
   const cleanup = stripTypeScriptTypes(readFileSync(new URL('../build/kylin-process-tree.ts', import.meta.url), 'utf8'), { mode: 'transform' })
     .replace(/^import.*$/mg, '').replace('export class', 'class')
+  const html = join(scratch, 'tray.html')
+  writeFileSync(html, `<!doctype html><html><head><title>Kylin tray qualification</title><style>
+html,body{margin:0;height:100%}
+#dismiss{width:100%;height:100%;font-size:24px;border:0}
+</style></head><body><button id="dismiss">Dismiss to tray</button><script>
+const { ipcRenderer } = require('electron');
+document.getElementById('dismiss').addEventListener('click', () => ipcRenderer.send('test:dismiss'));
+</script></body></html>`)
   const fixture = join(scratch, 'app.cjs')
   writeFileSync(fixture, `const {app,BrowserWindow,ipcMain,Menu,nativeImage,Tray}=require('electron');
 const {execFile}=require('node:child_process');
@@ -54,7 +62,7 @@ let quitting=false,tray;
 app.whenReady().then(async()=>{
  const hostReady=await hasLinuxTrayHost();
  if(!hostReady) throw new Error('Official hasLinuxTrayHost() returned false against StatusNotifierWatcher');
- const window=new BrowserWindow({title:'Kylin tray qualification',width:500,height:300,
+ const window=new BrowserWindow({title:'Kylin tray qualification',width:500,height:300,frame:false,autoHideMenuBar:true,
    webPreferences:{contextIsolation:false,nodeIntegration:true}});
  window.setIcon(${JSON.stringify(join(upstream,'apps/desktop/resources/icon-windows.png'))});
  const publish=(extra={})=>{writeFileSync(${JSON.stringify(state + '.tmp')},JSON.stringify({visible:window.isVisible(),...extra}));renameSync(${JSON.stringify(state + '.tmp')},${JSON.stringify(state)});};
@@ -62,15 +70,21 @@ app.whenReady().then(async()=>{
    locale:()=>({messages:{aboutProduct:'Tray qualification',openApplication:'Show',quitApplication:'Quit'}}),
    open:()=>{window.show();window.focus();},quit:()=>setTimeout(()=>app.quit(),20)});
  ipcMain.on('test:dismiss',async()=>{
-   const registered=await hasLinuxTrayItem();
-   if(!registered) throw new Error('Official hasLinuxTrayItem() did not detect this Electron process');
-   window.hide();
+   try {
+     const registered=await hasLinuxTrayItem();
+     console.log('hasLinuxTrayItem:',registered);
+     if(!registered) throw new Error('Official hasLinuxTrayItem() did not detect this Electron process');
+     window.hide();
+   } catch (error) {
+     console.error('test:dismiss failed:',error);
+     app.exit(1);
+   }
  });
  window.on('hide',()=>publish({dismissed:true}));
  window.on('show',()=>publish({dismissed:false}));
- await window.loadURL('data:text/html,<title>Kylin tray qualification</title><button id="dismiss" onclick="require(\\'electron\\').ipcRenderer.send(\\'test:dismiss\\')">Close</button>');
+ await window.loadFile(${JSON.stringify(html)});
  publish({hostReady});
-});
+}).catch(error=>{console.error(error);app.exit(1);});
 app.on('before-quit',event=>{if(quitting)return;event.preventDefault();quitting=true;tray?.dispose();
 console.log('Native cleanup candidates',JSON.stringify(ownedProcesses.capture().map(item=>({pid:item.pid,exe:readlinkSync('/proc/'+item.pid+'/exe'),args:readFileSync('/proc/'+item.pid+'/cmdline','utf8')}))));
 ownedProcesses.stop().then(()=>app.quit(),()=>app.exit(1));});
@@ -89,7 +103,7 @@ ownedProcesses.stop().then(()=>app.quit(),()=>app.exit(1));});
   const dismissWindow = async () => {
     execFileSync('xdotool', ['windowactivate', '--sync', window])
     await delay(150)
-    execFileSync('xdotool', ['mousemove', '--window', window, '25', '20', 'click', '1'])
+    execFileSync('xdotool', ['mousemove', '--window', window, '250', '150', 'click', '1'])
   }
   await dismissWindow()
   await until(() => !JSON.parse(readFileSync(state)).visible, 'Dismiss button did not hide window to tray')
