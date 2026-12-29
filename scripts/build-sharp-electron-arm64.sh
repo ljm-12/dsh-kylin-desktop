@@ -21,8 +21,8 @@ GLIBC_MAX="$(node -p "JSON.parse(require('fs').readFileSync(process.argv[1],'utf
 WORK="$(mktemp -d /tmp/dsh-sharp-electron-arm64.XXXXXX)"
 cleanup() {
   if [[ -d "$WORK" ]]; then
-    docker run --rm -v "$WORK:/cleanup" rockylinux/rockylinux:8-ubi-init rm -rf /cleanup/* 2>/dev/null || true
-    rm -rf -- "$WORK"
+    docker run --rm --entrypoint sh -v "$WORK:/cleanup" rockylinux/rockylinux:8-ubi-init -c 'rm -rf /cleanup/* /cleanup/.[!.]* /cleanup/..?*' 2>/dev/null || true
+    rm -rf -- "$WORK" 2>/dev/null || true
   fi
 }
 trap cleanup EXIT
