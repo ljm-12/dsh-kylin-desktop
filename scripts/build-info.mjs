@@ -34,8 +34,8 @@ writeFileSync(join(root, 'dist/BUILD-INFO.json'), JSON.stringify({
   productSource: 'official-linux-shell-with-kylin-arm64-build-and-worker-cleanup',
   modifiedOfficialFiles: changedFiles,
   desktopTransportSmoke: '40-compressed-rpc-replies-with-live-event-stream',
-  desktopConnectionSmoke: 'materialized-and-final-asar-official-page-and-host-60s-native-sse-mux',
-  desktopLauncherSmoke: 'final-deb-official-linux-caption-drag-maximize-minimize-60s-mux-sse-taskbar-icon-status-notifier-tray-dismiss-restore-menu-quit',
+  desktopConnectionSmoke: 'materialized-and-final-asar-official-page-and-host-60s-unified-remote-mux',
+  desktopLauncherSmoke: 'final-deb-official-linux-caption-drag-maximize-minimize-60s-remote-mux-taskbar-icon-status-notifier-tray-dismiss-restore-menu-quit',
   linuxTray: 'official-status-notifier-tray-with-kylin-worker-cleanup',
   officeEngine: 'official-native-libreoffice-kit-linux-arm64-glibc',
   sharpElectronArm64: {

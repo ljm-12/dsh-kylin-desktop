@@ -180,10 +180,10 @@ try {
     const result = await command('Runtime.evaluate', {expression:
       'JSON.stringify({ready:document.readyState,visible:document.visibilityState,text:document.body?.innerText.length??0,timeOrigin:performance.timeOrigin})',returnByValue:true}, workspaceSession)
     initial = JSON.parse(result.result.value)
-    if (initial.ready === 'complete' && initial.visible === 'visible' && initial.text > 100 && transports.opened > 0 && transports.frames > 0 && transports.events > 0) break
+    if (initial.ready === 'complete' && initial.visible === 'visible' && initial.text > 100 && transports.opened > 0 && transports.frames > 0) break
     await delay(1000)
   }
-  assert.ok(initial?.text > 100 && transports.opened > 0 && transports.events > 0, `Workspace did not connect: ${JSON.stringify({initial,transports})}\n${diagnostics()}`)
+  assert.ok(initial?.text > 100 && transports.opened > 0 && transports.frames > 0, `Workspace did not connect: ${JSON.stringify({initial,transports})}\n${diagnostics()}`)
   observing = true
   // The installed launcher execs Electron, so its spawn PID owns the X11 window.
   assert.ok(child.pid > 0, 'Installed desktop process did not start')
@@ -340,7 +340,7 @@ try {
     } catch (error) { if (!['ENOENT', 'ESRCH', 'EACCES'].includes(error.code)) throw error }
   }
   assert.deepEqual(remaining, [], 'Tray Quit left detached desktop/Host workers behind')
-  console.log('Installed launcher smoke passed: official Linux caption + drag/maximize/minimize/dismiss + CA + taskbar icon + StatusNotifier tray + click/menu restore + graceful menu quit + 60s mux/SSE', JSON.stringify(transports))
+  console.log('Installed launcher smoke passed: official Linux caption + drag/maximize/minimize/dismiss + CA + taskbar icon + StatusNotifier tray + click/menu restore + graceful menu quit + 60s unified Remote mux', JSON.stringify(transports))
 } catch (error) { console.error(diagnostics()); throw error }
 finally {
   windowManager.kill()

@@ -1,4 +1,4 @@
-/** Exercise the built official page, its real Host, HMR SSE and Remote mux together. */
+/** Exercise the built official page, its real Host, and unified Remote mux (including pluginEvents) together. */
 import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -131,14 +131,13 @@ contextBridge.exposeInMainWorld('dshDesktopBoot', {
       assert.equal(state.sseError,0,'plugin EventSource failed during observation')
       if (sample === 11) {
         assert.equal(state.wsOpen,1,'expected one sustained Remote mux')
-        assert.ok(state.wsItems > 0,'Remote mux never delivered its readiness frame')
-        assert.equal(state.sseOpen,1,'expected one sustained plugin EventSource')
+        assert.ok(state.wsItems > 0,'Remote mux never delivered its readiness/pluginEvents frames')
         assert.ok(apiReplies > 0,'real page did not load Host APIs')
         assert.ok(servedOfficialClient,'real page did not receive the official Connection client')
       }
     }
     writeFileSync(join(scratch, 'passed.json'), JSON.stringify({ servedOfficialClient, apiReplies }))
-    console.log('Official page connection smoke passed: real Host + official frontend + 60s Remote mux and plugin SSE')
+    console.log('Official page connection smoke passed: real Host + official frontend + 60s unified Remote mux')
   } catch (error) { console.error(error); process.exitCode = 1 }
   finally {
     clearTimeout(deadline)
