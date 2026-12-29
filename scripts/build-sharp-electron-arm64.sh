@@ -4,8 +4,16 @@ set -euo pipefail
 # using janhapke/sharp-electron's GLib symbol isolation patches.
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-OUT_DIR="${1:-$ROOT/dist/sharp-electron-arm64}"
-ELECTRON_BIN="${2:?usage: build-sharp-electron-arm64.sh <out-dir> <electron-binary>}"
+RAW_OUT_DIR="${1:-$ROOT/dist/sharp-electron-arm64}"
+case "$RAW_OUT_DIR" in
+  /*) OUT_DIR="$RAW_OUT_DIR" ;;
+  *) OUT_DIR="$(pwd)/$RAW_OUT_DIR" ;;
+esac
+RAW_ELECTRON_BIN="${2:?usage: build-sharp-electron-arm64.sh <out-dir> <electron-binary>}"
+case "$RAW_ELECTRON_BIN" in
+  /*) ELECTRON_BIN="$RAW_ELECTRON_BIN" ;;
+  *) ELECTRON_BIN="$(pwd)/$RAW_ELECTRON_BIN" ;;
+esac
 
 [[ "$(uname -s)-$(uname -m)" == Linux-aarch64 ]] || { echo 'Native Linux ARM64 required.' >&2; exit 1; }
 [[ -x "$ELECTRON_BIN" ]] || { echo "Electron binary is not executable: $ELECTRON_BIN" >&2; exit 1; }

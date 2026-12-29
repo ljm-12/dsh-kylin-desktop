@@ -59,14 +59,14 @@ jobs:
             cat dist/sharp-electron-arm64/sharp-electron-arm64.json
             echo '```'
           } > "$NOTES_FILE"
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" --clobber \
+          if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber \
               dist/sharp-electron-arm64/*.tgz \
               dist/sharp-electron-arm64/sharp-electron-arm64.json \
               dist/sharp-electron-arm64/SHA256SUMS
-            gh release edit "$TAG" --title "$TITLE" --notes-file "$NOTES_FILE"
+            gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --title "$TITLE" --notes-file "$NOTES_FILE"
           else
-            gh release create "$TAG" --target "$GITHUB_SHA" --title "$TITLE" --notes-file "$NOTES_FILE" \
+            gh release create "$TAG" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$TITLE" --notes-file "$NOTES_FILE" \
               dist/sharp-electron-arm64/*.tgz \
               dist/sharp-electron-arm64/sharp-electron-arm64.json \
               dist/sharp-electron-arm64/SHA256SUMS
