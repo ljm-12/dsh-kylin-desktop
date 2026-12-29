@@ -21,7 +21,7 @@ const SUPPORTED_PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05']
 const DEFAULT_CDP_PORT = Number.parseInt(process.env.DSH_QAX_CDP_PORT ?? '9222', 10) || 9222
 const DEFAULT_CDP_URL = (process.env.DSH_QAX_CDP_URL ?? `http://127.0.0.1:${DEFAULT_CDP_PORT}`).replace(/\/+$/u, '')
 const ALLOW_REMOTE_CDP = process.env.DSH_QAX_ALLOW_REMOTE_CDP === '1'
-const AUTO_LAUNCH = process.env.DSH_QAX_AUTO_LAUNCH === '1'
+const AUTO_LAUNCH = process.env.DSH_QAX_AUTO_LAUNCH !== '0'
 
 const BROWSER_CANDIDATES = [
   process.env.DSH_QAX_BIN,
@@ -705,11 +705,12 @@ export class QaxBrowserController {
     try {
       version = await this.getVersion()
     } catch (error) {
-      return {
-        connected: false,
-        cdpUrl: this.cdpUrl,
-        hint: formatCdpConnectHelp(this.cdpUrl, error),
-      }
+    return {
+      connected: false,
+      cdpUrl: this.cdpUrl,
+      autoLaunch: this.autoLaunch,
+      hint: formatCdpConnectHelp(this.cdpUrl, error),
+    }
     }
     const pages = await this.listPages()
     return {
@@ -726,7 +727,17 @@ export class QaxBrowserController {
   }
 
   async listTabs() {
-    const pages = await this.listPages()
+    let pages
+    try {
+      pages = await this.listPages()
+    } catch (error) {
+      if (this.autoLaunch) {
+        await this.launch({ isolated: true })
+        pages = await this.listPages()
+      } else {
+        throw error
+      }
+    }
     return {
       activeTargetId: this.activeTargetId,
       tabs: pages.map((page, index) => ({

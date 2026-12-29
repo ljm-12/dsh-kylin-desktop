@@ -19,6 +19,17 @@ fi
 if [[ "${DSH_ENABLE_GPU:-0}" != 1 ]]; then
   set -- --disable-gpu --disable-accelerated-video-decode "$@"
 fi
+# Seed the bundled offline QiAnXin Chrome-102 CDP MCP once per Desktop profile.
+if [[ "${DSH_KYLIN_SKIP_QAX_SEED:-0}" != 1 && -f "$DIR/resources/qaxbrowser-mcp/seed-qaxbrowser-mcp.mjs" ]]; then
+  QAX_MCP_CMD="$DIR/resources/qaxbrowser-mcp/dsh-qaxbrowser-mcp.sh"
+  if [[ -x /usr/bin/dsh-qaxbrowser-mcp ]]; then
+    QAX_MCP_CMD=/usr/bin/dsh-qaxbrowser-mcp
+  fi
+  BUNDLED_NODE="$DIR/resources/runtime/primary-runtime/dependencies/node/bin/node"
+  if [[ -x "$BUNDLED_NODE" ]]; then
+    "$BUNDLED_NODE" "$DIR/resources/qaxbrowser-mcp/seed-qaxbrowser-mcp.mjs" "$QAX_MCP_CMD" || true
+  fi
+fi
 # Keep sandboxing by default; explicit target-machine override is preserved.
 if [[ "${DSH_KYLIN_NO_SANDBOX:-0}" == 1 ]]; then set -- --no-sandbox "$@"; fi
 exec "$DIR/deepseek-harness-kylin.bin" "$@"

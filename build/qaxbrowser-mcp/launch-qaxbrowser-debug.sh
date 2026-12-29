@@ -5,10 +5,13 @@ set -euo pipefail
 
 PORT="${DSH_QAX_CDP_PORT:-9222}"
 ISOLATED=0
+STRICT=0
 EXTRA_ARGS=()
 for arg in "$@"; do
   if [[ "$arg" == "--isolated" ]]; then
     ISOLATED=1
+  elif [[ "$arg" == "--strict" ]]; then
+    STRICT=1
   else
     EXTRA_ARGS+=("$arg")
   fi
@@ -51,17 +54,20 @@ LAUNCH_ARGS=(
   "--remote-debugging-port=${PORT}"
 )
 
+if [[ "$ISOLATED" -eq 0 ]] && pgrep -u "$(id -u)" -f 'qaxbrowser-safe' >/dev/null 2>&1; then
+  if [[ "$STRICT" -eq 1 ]]; then
+    echo "检测到奇安信浏览器已在运行但未开启 127.0.0.1:${PORT} 调试端口。" >&2
+    echo "请先完全关闭现有奇安信窗口再重新执行，或去掉 --strict 自动启动独立 AI 联动窗口。" >&2
+    exit 1
+  fi
+  echo "检测到已有未开启调试端口的奇安信窗口，自动改用独立 AI 联动配置目录启动..." >&2
+  ISOLATED=1
+fi
+
 if [[ "$ISOLATED" -eq 1 ]]; then
   PROFILE_DIR="${DSH_QAX_USER_DATA_DIR:-$HOME/.config/qaxbrowser-dsh-cdp}"
   mkdir -p "$PROFILE_DIR"
   LAUNCH_ARGS+=("--user-data-dir=${PROFILE_DIR}")
-else
-  if pgrep -u "$(id -u)" -f 'qaxbrowser-safe' >/dev/null 2>&1; then
-    echo "检测到奇安信浏览器已在运行但未开启 127.0.0.1:${PORT} 调试端口。" >&2
-    echo "请先完全关闭现有奇安信窗口再重新执行 qaxbrowser-dsh-debug（以复用原登录态），" >&2
-    echo "或执行 qaxbrowser-dsh-debug --isolated 启动独立的 AI 专用奇安信窗口。" >&2
-    exit 1
-  fi
 fi
 
 echo "正在启动奇安信浏览器（仅本机调试端口 127.0.0.1:${PORT}）：$BROWSER"

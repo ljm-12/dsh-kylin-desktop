@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { createServer } from 'node:http'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -12,6 +12,10 @@ import {
   TOOLS,
   createMessageHandler,
 } from '../build/qaxbrowser-mcp/qaxbrowser-mcp.mjs'
+import {
+  mergeQaxIntoPatchText,
+  seedQaxBrowserMcp,
+} from '../build/qaxbrowser-mcp/seed-qaxbrowser-mcp.mjs'
 
 const WS_MAGIC = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
 
@@ -319,4 +323,63 @@ test('qaxbrowser MCP stdio entrypoint responds cleanly over stdin/stdout', () =>
   assert.equal(replies[0].result.serverInfo.name, 'dsh-qaxbrowser-mcp')
   assert.deepEqual(replies[1].result, {})
   assert.equal(replies[2].result.tools.length, TOOLS.length)
+})
+
+test('seedQaxBrowserMcp seeds fresh, template, existing, and mcp-manager cordis.patch.yml safely once', () => {
+  const scratch = mkdtempSync(join(tmpdir(), 'dsh-qax-seed-test-'))
+  try {
+    // 1. Fresh home without cordis.patch.yml
+    const home1 = join(scratch, 'home1')
+    const res1 = seedQaxBrowserMcp({ dshHome: home1, command: '/usr/bin/dsh-qaxbrowser-mcp' })
+    assert.equal(res1.seeded, true)
+    const patch1 = readFileSync(join(home1, 'profiles/desktop/cordis.patch.yml'), 'utf8')
+    assert.match(patch1, /^- id: mcp-manager$/m)
+    assert.match(patch1, /command: "\/usr\/bin\/dsh-qaxbrowser-mcp"/)
+    assert.ok(existsSync(join(home1, 'profiles/desktop/.kylin-qaxbrowser-seeded')))
+
+    // 2. Respects user deletion once seeded (marker prevents re-adding)
+    writeFileSync(join(home1, 'profiles/desktop/cordis.patch.yml'), '[]\n')
+    const res1Again = seedQaxBrowserMcp({ dshHome: home1, command: '/usr/bin/dsh-qaxbrowser-mcp' })
+    assert.equal(res1Again.seeded, false)
+    assert.equal(res1Again.reason, 'already-seeded')
+    assert.equal(readFileSync(join(home1, 'profiles/desktop/cordis.patch.yml'), 'utf8'), '[]\n')
+
+    // 3. Upstream default commented empty template
+    const mergedTemplate = mergeQaxIntoPatchText('# comment\n[]\n', '/usr/bin/dsh-qaxbrowser-mcp')
+    assert.match(mergedTemplate, /^# comment\n- id: mcp-manager/m)
+
+    // 4. Existing patch with other rows (no mcp-manager yet)
+    const mergedOther = mergeQaxIntoPatchText('- id: webserver\n  config:\n    port: 0\n', '/usr/bin/dsh-qaxbrowser-mcp')
+    assert.match(mergedOther, /^- id: webserver/m)
+    assert.match(mergedOther, /^- id: mcp-manager/m)
+
+    // 5. Existing mcp-manager with another server already configured
+    const existingMcp = '- id: mcp-manager\n  config:\n    servers:\n      other:\n        transport: stdio\n        command: echo\n'
+    const mergedExisting = mergeQaxIntoPatchText(existingMcp, '/usr/bin/dsh-qaxbrowser-mcp')
+    assert.match(mergedExisting, /^\s+qaxbrowser:/m)
+    assert.match(mergedExisting, /^\s+other:/m)
+
+    // 6. Existing mcp-manager with empty servers: {}
+    const mergedEmptyMap = mergeQaxIntoPatchText('- id: mcp-manager\n  config:\n    servers: {}\n', '/usr/bin/dsh-qaxbrowser-mcp')
+    assert.doesNotMatch(mergedEmptyMap, /servers:\s*\{\}/)
+    assert.match(mergedEmptyMap, /^\s+qaxbrowser:/m)
+
+    // 7. Existing patch already containing qaxbrowser is untouched
+    assert.equal(mergeQaxIntoPatchText(mergedExisting, '/usr/bin/dsh-qaxbrowser-mcp'), null)
+
+    // 8. JSON-array patch format is supported
+    const mergedJson = mergeQaxIntoPatchText('[{"id":"mcp-manager","config":{"servers":{"a":{"transport":"stdio","command":"echo"}}}}]', '/usr/bin/dsh-qaxbrowser-mcp')
+    const parsedJson = JSON.parse(mergedJson)
+    assert.equal(parsedJson[0].config.servers.a.command, 'echo')
+    assert.equal(parsedJson[0].config.servers.qaxbrowser.command, '/usr/bin/dsh-qaxbrowser-mcp')
+
+    // 9. DSH_KYLIN_SKIP_QAX_SEED=1 skips seeding
+    const home2 = join(scratch, 'home2')
+    const skipped = seedQaxBrowserMcp({ dshHome: home2, env: { DSH_KYLIN_SKIP_QAX_SEED: '1' } })
+    assert.equal(skipped.seeded, false)
+    assert.equal(skipped.reason, 'skipped-by-env')
+    assert.equal(existsSync(join(home2, 'profiles/desktop/cordis.patch.yml')), false)
+  } finally {
+    rmSync(scratch, { recursive: true, force: true })
+  }
 })

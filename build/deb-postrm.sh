@@ -6,5 +6,9 @@ if [[ "${1:-}" == remove || "${1:-}" == purge ]]; then
       rm -- "$link"
     fi
   done
+  rm -f -- /usr/share/applications/qaxbrowser-dsh-debug.desktop
+  if command -v update-desktop-database >/dev/null 2>&1; then
+    update-desktop-database -q /usr/share/applications || true
+  fi
 fi
 # Application homes and user files belong to upstream and are preserved.

@@ -9,6 +9,28 @@ chmod 755 "$APP_DIR/resources/runtime/cli/bin/dsh"
 chmod 755 "$APP_DIR/resources/qaxbrowser-mcp/dsh-qaxbrowser-mcp.sh" "$APP_DIR/resources/qaxbrowser-mcp/launch-qaxbrowser-debug.sh"
 ln -sfn "$APP_DIR/resources/qaxbrowser-mcp/dsh-qaxbrowser-mcp.sh" /usr/bin/dsh-qaxbrowser-mcp
 ln -sfn "$APP_DIR/resources/qaxbrowser-mcp/launch-qaxbrowser-debug.sh" /usr/bin/qaxbrowser-dsh-debug
+QAX_ICON="web-browser"
+if [[ -f /usr/share/applications/qaxbrowser-safe-stable.desktop ]]; then
+  DETECTED_ICON="$(sed -n 's/^Icon=//p' /usr/share/applications/qaxbrowser-safe-stable.desktop | head -n 1 || true)"
+  [[ -n "$DETECTED_ICON" ]] && QAX_ICON="$DETECTED_ICON"
+elif [[ -f /opt/qianxin.com/qaxbrowser/product_logo_256.png ]]; then
+  QAX_ICON="/opt/qianxin.com/qaxbrowser/product_logo_256.png"
+fi
+mkdir -p /usr/share/applications
+cat > /usr/share/applications/qaxbrowser-dsh-debug.desktop <<EOF
+[Desktop Entry]
+Type=Application
+Name=QiAnXin Browser (DeepSeek AI)
+Name[zh_CN]=奇安信浏览器（AI 联动）
+Comment=Launch QiAnXin Browser with local-only CDP debugging (127.0.0.1:9222) for DeepSeek Harness
+Comment[zh_CN]=以本机调试模式启动奇安信可信浏览器，供 DeepSeek Harness 直接控制网页
+Exec=/usr/bin/qaxbrowser-dsh-debug %U
+Icon=${QAX_ICON}
+Terminal=false
+Categories=Network;WebBrowser;
+StartupNotify=true
+EOF
+chmod 644 /usr/share/applications/qaxbrowser-dsh-debug.desktop
 if [[ ! -e /usr/bin/dsh && ! -L /usr/bin/dsh ]] || \
   [[ -L /usr/bin/dsh && "$(readlink /usr/bin/dsh)" == "$APP_DIR/"* ]]; then
   ln -sfn "$APP_DIR/resources/runtime/cli/bin/dsh" /usr/bin/dsh
