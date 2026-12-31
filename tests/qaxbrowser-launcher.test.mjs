@@ -31,6 +31,7 @@ const LAUNCH_SCRIPT = fileURLToPath(new URL('../build/qaxbrowser-mcp/launch-qaxb
 const MCP_LAUNCHER_SCRIPT = fileURLToPath(new URL('../build/qaxbrowser-mcp/dsh-qaxbrowser-mcp.sh', import.meta.url))
 const INTEGRATE_SCRIPT = fileURLToPath(new URL('../build/qaxbrowser-mcp/integrate-qaxbrowser-launcher.mjs', import.meta.url))
 const KYLIN_LAUNCHER = fileURLToPath(new URL('../build/kylin-launcher.sh', import.meta.url))
+const DEB_POSTINSTALL = fileURLToPath(new URL('../build/deb-postinstall.sh', import.meta.url))
 const DEB_POSTRM = fileURLToPath(new URL('../build/deb-postrm.sh', import.meta.url))
 
 const SAMPLE_SYSTEM_DESKTOP = `[Desktop Entry]
@@ -985,5 +986,17 @@ test('deb-postrm.sh restore_user_qax_shortcuts restores valid shortcuts and reje
     assert.equal(readFileSync(setuidTarget, 'utf8'), setuidOrig, 'row with invalid setuid mode_octal must be rejected')
   } finally {
     rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('deb maintainer scripts avoid electron-builder FpmTarget ${[a-zA-Z]+} macro collisions', () => {
+  for (const scriptPath of [DEB_POSTINSTALL, DEB_POSTRM]) {
+    const source = readFileSync(scriptPath, 'utf8')
+    const matches = source.match(/\$\{[a-zA-Z]+\}/gu) ?? []
+    assert.deepEqual(
+      matches,
+      [],
+      `${scriptPath} contains bare \${var} expansions that app-builder-lib FpmTarget treats as macros: ${matches.join(', ')}`,
+    )
   }
 })

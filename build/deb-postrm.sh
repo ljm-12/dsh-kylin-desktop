@@ -14,7 +14,7 @@ canonicalize_existing() {
 
 has_dotdot_segment() {
   local path="$1"
-  case "/${path}/" in
+  case "/$path/" in
     *"/../"*) return 0 ;;
   esac
   return 1
@@ -48,7 +48,7 @@ check_no_symlink_components() {
   for segment in "${parts[@]}"; do
     [[ -n "$segment" ]] || continue
     [[ "$segment" != "." && "$segment" != ".." ]] || return 1
-    cur="${cur}/${segment}"
+    cur="$cur/$segment"
     if [[ -L "$cur" ]]; then
       return 1
     fi
