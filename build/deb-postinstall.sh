@@ -6,7 +6,12 @@ test -x "$APP_DIR/deepseek-harness-kylin"
 ln -sfn "$APP_DIR/deepseek-harness-kylin" /usr/bin/deepseek-harness-kylin
 ln -sfn "$APP_DIR/deepseek-harness-kylin" /usr/bin/dsh-intranet
 chmod 755 "$APP_DIR/resources/runtime/cli/bin/dsh"
-chmod 755 "$APP_DIR/resources/qaxbrowser-mcp/dsh-qaxbrowser-mcp.sh" "$APP_DIR/resources/qaxbrowser-mcp/launch-qaxbrowser-debug.sh"
+chmod 755 \
+  "$APP_DIR/resources/qaxbrowser-mcp/dsh-qaxbrowser-mcp.sh" \
+  "$APP_DIR/resources/qaxbrowser-mcp/launch-qaxbrowser-debug.sh" \
+  "$APP_DIR/resources/qaxbrowser-mcp/integrate-qaxbrowser-launcher.mjs" \
+  "$APP_DIR/resources/qaxbrowser-mcp/seed-qaxbrowser-mcp.mjs" \
+  "$APP_DIR/resources/qaxbrowser-mcp/qaxbrowser-mcp.mjs"
 ln -sfn "$APP_DIR/resources/qaxbrowser-mcp/dsh-qaxbrowser-mcp.sh" /usr/bin/dsh-qaxbrowser-mcp
 ln -sfn "$APP_DIR/resources/qaxbrowser-mcp/launch-qaxbrowser-debug.sh" /usr/bin/qaxbrowser-dsh-debug
 QAX_ICON="web-browser"

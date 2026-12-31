@@ -19,6 +19,7 @@ test -f "$APP/resources/runtime/cli/bin/dsh"
 test -f "$APP/resources/kylin-launcher.sh"
 test -f "$APP/resources/qaxbrowser-mcp/qaxbrowser-mcp.mjs"
 test -f "$APP/resources/qaxbrowser-mcp/seed-qaxbrowser-mcp.mjs"
+test -x "$APP/resources/qaxbrowser-mcp/integrate-qaxbrowser-launcher.mjs"
 test -x "$APP/resources/qaxbrowser-mcp/dsh-qaxbrowser-mcp.sh"
 test -x "$APP/resources/qaxbrowser-mcp/launch-qaxbrowser-debug.sh"
 test -x "$APP/deepseek-harness-kylin.bin"
@@ -80,6 +81,42 @@ assert.ok(replies[1].result.tools.some(t => t.name === "browser_snapshot"));
 assert.ok(replies[1].result.tools.some(t => t.name === "browser_screenshot"));
 console.log("Verified bundled offline QiAnXin CDP MCP server:", replies[1].result.tools.length, "tools");
 ' "$APP/resources/qaxbrowser-mcp/dsh-qaxbrowser-mcp.sh"
+node -e '
+const assert = require("node:assert/strict");
+const { execFileSync } = require("node:child_process");
+const { mkdtempSync, rmSync } = require("node:fs");
+const { tmpdir } = require("node:os");
+const { join } = require("node:path");
+const [appDir] = process.argv.slice(1);
+const tempHome = mkdtempSync(join(tmpdir(), "dsh-qax-launcher-verify-"));
+try {
+  const env = {
+    ...process.env,
+    HOME: tempHome,
+    XDG_DATA_HOME: join(tempHome, "data"),
+    XDG_CONFIG_HOME: join(tempHome, "config"),
+  };
+  const helperStatus = JSON.parse(execFileSync(
+    process.execPath,
+    [join(appDir, "resources/qaxbrowser-mcp/integrate-qaxbrowser-launcher.mjs"), "--status"],
+    { env, encoding: "utf8", timeout: 10000 },
+  ));
+  assert.equal(helperStatus.disabled, false);
+  assert.ok(Array.isArray(helperStatus.managedShadowFiles));
+  assert.ok(Array.isArray(helperStatus.updatedDesktopShortcuts));
+  assert.ok(Array.isArray(helperStatus.ukuiPanelWarnings));
+  const wrapperStatus = JSON.parse(execFileSync(
+    join(appDir, "resources/qaxbrowser-mcp/launch-qaxbrowser-debug.sh"),
+    ["--integration-status"],
+    { env, encoding: "utf8", timeout: 10000 },
+  ));
+  assert.equal(wrapperStatus.disabled, false);
+  assert.deepEqual(wrapperStatus.managedShadowFiles, []);
+  console.log("Verified bundled QiAnXin launcher integration helper and wrapper --integration-status.");
+} finally {
+  rmSync(tempHome, { recursive: true, force: true });
+}
+' "$APP"
 ELECTRON_RUN_AS_NODE=1 "$APP/deepseek-harness-kylin.bin" \
   "$ROOT/scripts/websocket-compatibility-smoke.cjs" "$APP/resources/app.asar/dsh/node_modules/ws"
 cmp "$ROOT/config/proxy-root-ca.crt" "$APP/resources/config/proxy-root-ca.crt"

@@ -7,10 +7,10 @@
  * commands so it works completely offline without Playwright/Puppeteer version mismatch.
  */
 
-import { spawn } from 'node:child_process'
-import { existsSync, mkdirSync } from 'node:fs'
+import { spawn as defaultSpawn } from 'node:child_process'
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { basename, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
@@ -19,12 +19,14 @@ const SERVER_NAME = 'dsh-qaxbrowser-mcp'
 const SERVER_VERSION = '1.0.0'
 const SUPPORTED_PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05']
 const DEFAULT_CDP_PORT = Number.parseInt(process.env.DSH_QAX_CDP_PORT ?? '9222', 10) || 9222
+const EXPLICIT_CDP_URL = Boolean(process.env.DSH_QAX_CDP_URL?.trim())
 const DEFAULT_CDP_URL = (process.env.DSH_QAX_CDP_URL ?? `http://127.0.0.1:${DEFAULT_CDP_PORT}`).replace(/\/+$/u, '')
 const ALLOW_REMOTE_CDP = process.env.DSH_QAX_ALLOW_REMOTE_CDP === '1'
 const AUTO_LAUNCH = process.env.DSH_QAX_AUTO_LAUNCH !== '0'
+const ISOLATED_PROFILE_BASENAME = 'qaxbrowser-dsh-cdp'
+const LAUNCHER_MANAGED_MARKER = '# Managed by DeepSeek Harness Kylin (qaxbrowser-dsh-cdp)'
 
-const BROWSER_CANDIDATES = [
-  process.env.DSH_QAX_BIN,
+const DEFAULT_BROWSER_CANDIDATES = [
   '/usr/bin/qaxbrowser-safe-stable',
   '/opt/qianxin.com/qaxbrowser/qaxbrowser-safe',
   '/usr/bin/qaxbrowser-safe',
@@ -32,9 +34,19 @@ const BROWSER_CANDIDATES = [
   '/usr/bin/chromium',
   '/usr/bin/chromium-browser',
   '/usr/bin/google-chrome',
-].filter(Boolean)
+]
 
-function validateCdpUrl(rawUrl) {
+const QAX_MAIN_BINARY_RE = /^(?:qaxbrowser-safe-stable|qaxbrowser-safe|qaxbrowser)$/u
+const EXCLUDED_PROCESS_TOKENS = [
+  'qaxbrowser-dsh-debug',
+  'dsh-qaxbrowser-mcp',
+  'qaxbrowser-mcp.mjs',
+  'seed-qaxbrowser-mcp',
+  'integrate-qaxbrowser-launcher',
+  'launch-qaxbrowser-debug',
+]
+
+function validateCdpUrl(rawUrl, allowRemote = ALLOW_REMOTE_CDP) {
   let parsed
   try {
     parsed = new URL(rawUrl)
@@ -46,18 +58,19 @@ function validateCdpUrl(rawUrl) {
   }
   const host = parsed.hostname.toLowerCase()
   const loopback = host === '127.0.0.1' || host === 'localhost' || host === '::1' || host === '[::1]'
-  if (!loopback && !ALLOW_REMOTE_CDP) {
+  if (!loopback && !allowRemote) {
     throw new Error(`Refusing non-loopback CDP host "${parsed.hostname}" (set DSH_QAX_ALLOW_REMOTE_CDP=1 to override)`)
   }
   return parsed.origin
 }
 
-export function findBrowserExecutable(explicitPath) {
+export function findBrowserExecutable(explicitPath, env = process.env) {
   if (explicitPath) {
     if (!existsSync(explicitPath)) throw new Error(`Browser executable not found: ${explicitPath}`)
     return explicitPath
   }
-  for (const candidate of BROWSER_CANDIDATES) {
+  const candidates = [env.DSH_QAX_BIN, ...DEFAULT_BROWSER_CANDIDATES].filter(Boolean)
+  for (const candidate of candidates) {
     if (existsSync(candidate)) return candidate
   }
   throw new Error(
@@ -66,20 +79,391 @@ export function findBrowserExecutable(explicitPath) {
   )
 }
 
+function getIsolatedProfileDir(homeDir = homedir(), env = process.env) {
+  const configured = env.DSH_QAX_USER_DATA_DIR?.trim()
+  return configured ? resolve(configured) : join(homeDir, '.config', ISOLATED_PROFILE_BASENAME)
+}
+
+export function getCandidateProfileDirs(options = {}) {
+  const env = options.env ?? process.env
+  const home = options.homeDir ?? homedir()
+  const isolatedDir = getIsolatedProfileDir(home, env)
+  const isExcludedProfile = (dirPath) => {
+    const normalized = resolve(dirPath)
+    return normalized === isolatedDir || basename(normalized) === ISOLATED_PROFILE_BASENAME
+  }
+
+  const seen = new Set()
+  const dirs = []
+  const add = (dirPath) => {
+    if (!dirPath) return
+    const normalized = resolve(dirPath)
+    if (seen.has(normalized) || isExcludedProfile(normalized)) return
+    seen.add(normalized)
+    dirs.push(normalized)
+  }
+
+  if (Array.isArray(options.profileDirs)) {
+    for (const dir of options.profileDirs) add(dir)
+    return dirs
+  }
+
+  if (env.DSH_QAX_PROFILE_DIR?.trim()) add(env.DSH_QAX_PROFILE_DIR.trim())
+  add(join(home, '.config', 'qaxbrowser-safe-stable'))
+  add(join(home, '.config', 'qaxbrowser-safe'))
+  add(join(home, '.config', 'qaxbrowser'))
+  add(join(home, '.config', 'qianxin', 'qaxbrowser'))
+
+  const configRoot = join(home, '.config')
+  try {
+    for (const entry of readdirSync(configRoot, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue
+      if (/qax/iu.test(entry.name)) {
+        add(join(configRoot, entry.name))
+      }
+    }
+  } catch {
+    // ~/.config may not exist in minimal environments.
+  }
+
+  return dirs
+}
+
+export function readDevToolsActivePort(profileDir) {
+  const portFile = join(profileDir, 'DevToolsActivePort')
+  let raw
+  try {
+    raw = readFileSync(portFile, 'utf8')
+  } catch {
+    return null
+  }
+  const lines = raw.split(/\r?\n/u).map(line => line.trim()).filter(Boolean)
+  if (lines.length === 0) return null
+  if (!/^\d+$/u.test(lines[0])) return null
+  const port = Number.parseInt(lines[0], 10)
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return null
+  const wsPath = lines[1] && lines[1].startsWith('/') ? lines[1] : null
+  return {
+    port,
+    wsPath,
+    cdpUrl: `http://127.0.0.1:${port}`,
+    profileDir,
+    portFile,
+  }
+}
+
+export function isQaxBrowserMainProcess(argv, options = {}) {
+  const tokens = Array.isArray(argv)
+    ? argv
+    : typeof argv === 'string'
+      ? argv.trim().split(/\s+/u)
+      : []
+  if (tokens.length === 0) return false
+  const cleaned = tokens.map(part => String(part ?? '')).filter(Boolean)
+  if (cleaned.length === 0) return false
+
+  const joined = cleaned.join(' ')
+  for (const token of EXCLUDED_PROCESS_TOKENS) {
+    if (joined.includes(token)) return false
+  }
+  if (cleaned.some(arg => arg.startsWith('--type='))) return false
+
+  if (!options.includeIsolated) {
+    const isolatedDir = getIsolatedProfileDir(options.homeDir, options.env)
+    for (const arg of cleaned) {
+      if (arg.includes(ISOLATED_PROFILE_BASENAME)) return false
+      if (isolatedDir && arg.includes(isolatedDir)) return false
+    }
+  }
+
+  const exe = cleaned[0]
+  const exeName = basename(exe)
+  if (QAX_MAIN_BINARY_RE.test(exeName)) return true
+
+  const customBin = options.env?.DSH_QAX_BIN?.trim()
+  if (customBin && (exe === customBin || exeName === basename(customBin))) {
+    return !EXCLUDED_PROCESS_TOKENS.some(token => exeName.includes(token))
+  }
+  return false
+}
+
+const LOOPBACK_NO_PROXY_HOSTS = ['127.0.0.1', 'localhost', '::1']
+
+function mergeLoopbackNoProxyValue(currentValue) {
+  const entries = String(currentValue ?? '')
+    .split(',')
+    .map(part => part.trim())
+    .filter(Boolean)
+  const seen = new Set(entries.map(item => item.toLowerCase()))
+  for (const host of LOOPBACK_NO_PROXY_HOSTS) {
+    if (!seen.has(host)) {
+      entries.push(host)
+      seen.add(host)
+    }
+  }
+  return entries.join(',')
+}
+
+/**
+ * Ensure Node 24's built-in fetch/WebSocket bypass HTTP(S)_PROXY for loopback CDP
+ * when NODE_USE_ENV_PROXY=1 is active (including when empty no_proxy="" overrides NO_PROXY).
+ */
+export function ensureLoopbackNoProxy(targetEnv = process.env) {
+  if (!targetEnv || targetEnv.NODE_USE_ENV_PROXY !== '1') return false
+  if (targetEnv.DSH_QAX_ALLOW_REMOTE_CDP === '1') return false
+  targetEnv.NO_PROXY = mergeLoopbackNoProxyValue(targetEnv.NO_PROXY)
+  if (Object.prototype.hasOwnProperty.call(targetEnv, 'no_proxy')) {
+    targetEnv.no_proxy = mergeLoopbackNoProxyValue(targetEnv.no_proxy)
+  }
+  return true
+}
+
+function defaultReadProcStatus(pid) {
+  try {
+    return readFileSync(`/proc/${pid}/status`, 'utf8')
+  } catch {
+    return null
+  }
+}
+
+export function isZombieProcStatus(statusText) {
+  return typeof statusText === 'string' && /^State:\s+Z\b/mu.test(statusText)
+}
+
+export function defaultIsPidAlive(pid, killFn = process.kill, options = {}) {
+  if (!Number.isInteger(pid) || pid <= 0) return false
+  try {
+    killFn(pid, 0)
+  } catch {
+    // ESRCH (process gone) or EPERM (owned by another UID — never the current user's browser).
+    return false
+  }
+  const readProcStatus = options.readProcStatus ?? (
+    killFn === process.kill && process.platform === 'linux' ? defaultReadProcStatus : null
+  )
+  if (readProcStatus) {
+    const status = readProcStatus(pid)
+    if (isZombieProcStatus(status)) return false
+  }
+  return true
+}
+
+function defaultReadProcCmdline(pid) {
+  try {
+    const raw = readFileSync(`/proc/${pid}/cmdline`)
+    if (!raw || raw.length === 0) return null
+    const parts = raw.toString('utf8').split('\0').filter(Boolean)
+    return parts.length > 0 ? parts : null
+  } catch {
+    return null
+  }
+}
+
+function defaultListProcesses(options = {}) {
+  if (process.platform !== 'linux' || !existsSync('/proc')) return []
+  const currentUid = typeof process.getuid === 'function' ? process.getuid() : null
+  const readProcStatus = options.readProcStatus ?? defaultReadProcStatus
+  const results = []
+  let entries
+  try {
+    entries = readdirSync('/proc')
+  } catch {
+    return []
+  }
+  for (const name of entries) {
+    if (!/^\d+$/u.test(name)) continue
+    const pid = Number.parseInt(name, 10)
+    if (pid === process.pid || pid === process.ppid) continue
+    const status = readProcStatus(pid)
+    if (isZombieProcStatus(status)) continue
+    if (currentUid !== null && typeof status === 'string') {
+      const uidMatch = status.match(/^Uid:\s+(\d+)/mu)
+      const uid = uidMatch ? Number.parseInt(uidMatch[1], 10) : null
+      if (uid !== null && uid !== currentUid) continue
+    }
+    const argv = (options.readProcCmdline ?? defaultReadProcCmdline)(pid)
+    if (argv && argv.length > 0) {
+      results.push({ pid, argv })
+    }
+  }
+  return results
+}
+
+export function inspectSingletonLock(profileDir, options = {}) {
+  const lockPath = join(profileDir, 'SingletonLock')
+  let target
+  try {
+    target = readlinkSync(lockPath)
+  } catch {
+    // Also check whether a non-symlink SingletonLock file exists (rare).
+    try {
+      lstatSync(lockPath)
+      return { exists: true, lockPath, profileDir, target: null, pid: null, alive: false }
+    } catch {
+      return null
+    }
+  }
+  const match = String(target).match(/^(.+)-(\d+)$/u)
+  const hostname = match ? match[1] : null
+  const pid = match ? Number.parseInt(match[2], 10) : null
+  const killFn = options.kill ?? process.kill
+  const isPidAlive = options.isPidAlive ?? (p => defaultIsPidAlive(p, killFn, { readProcStatus: options.readProcStatus }))
+  const readProcCmdline = options.readProcCmdline ?? defaultReadProcCmdline
+
+  let alive = Boolean(pid && pid !== process.pid && isPidAlive(pid))
+  let argv = null
+  if (alive && pid) {
+    argv = readProcCmdline(pid)
+    if (Array.isArray(argv) && argv.length > 0 && !isQaxBrowserMainProcess(argv, options)) {
+      alive = false
+    }
+  }
+  return {
+    exists: true,
+    lockPath,
+    profileDir,
+    target,
+    hostname,
+    pid,
+    alive,
+    ...(argv ? { argv } : {}),
+  }
+}
+
+export function detectRunningBrowser(options = {}) {
+  const profileDirs = getCandidateProfileDirs(options)
+  const listProcesses = options.listProcesses ?? (() => defaultListProcesses(options))
+  const pidMap = new Map()
+  const activeLocks = []
+  let detectedProfileDir = null
+
+  for (const dir of profileDirs) {
+    const lock = inspectSingletonLock(dir, options)
+    if (lock?.alive && lock.pid) {
+      activeLocks.push(lock)
+      if (!detectedProfileDir) detectedProfileDir = dir
+      pidMap.set(lock.pid, {
+        pid: lock.pid,
+        source: 'singleton-lock',
+        profileDir: dir,
+        ...(lock.argv ? { argv: lock.argv } : {}),
+      })
+    }
+  }
+
+  for (const proc of listProcesses()) {
+    if (!proc || !Number.isInteger(proc.pid) || proc.pid <= 0) continue
+    if (proc.pid === process.pid || proc.pid === process.ppid) continue
+    if (!isQaxBrowserMainProcess(proc.argv, options)) continue
+    const existing = pidMap.get(proc.pid)
+    pidMap.set(proc.pid, {
+      pid: proc.pid,
+      source: existing ? `${existing.source}+proc` : 'proc',
+      profileDir: existing?.profileDir ?? null,
+      argv: proc.argv,
+    })
+  }
+
+  const processes = [...pidMap.values()]
+  const pids = processes.map(p => p.pid)
+  return {
+    running: pids.length > 0,
+    pids,
+    processes,
+    profileDir: detectedProfileDir,
+    activeLocks,
+  }
+}
+
+export function inspectLauncherIntegrationStatus(options = {}) {
+  const env = options.env ?? process.env
+  const home = options.homeDir ?? homedir()
+  const xdgDataHome = env.XDG_DATA_HOME?.trim() ? resolve(env.XDG_DATA_HOME.trim()) : join(home, '.local', 'share')
+  const backupDir = join(xdgDataHome, 'dsh-qaxbrowser-backup')
+  const disabledMarkerPath = join(backupDir, '.disabled')
+  const disabledMarkerExists = existsSync(disabledMarkerPath)
+  const disabledByEnv = env.DSH_QAX_INTEGRATE_LAUNCHER === '0'
+  const disabled = disabledMarkerExists || disabledByEnv
+  const applicationsDirs = [...new Set([
+    join(xdgDataHome, 'applications'),
+    join(home, '.local', 'share', 'applications'),
+  ])]
+
+  const managedDesktopFiles = []
+  const seenDesktopFiles = new Set()
+  for (const applicationsDir of applicationsDirs) {
+    try {
+      for (const entry of readdirSync(applicationsDir, { withFileTypes: true })) {
+        if (!entry.isFile() && !entry.isSymbolicLink()) continue
+        if (!/qax.*\.desktop$/iu.test(entry.name)) continue
+        if (entry.name.toLowerCase() === 'qaxbrowser-dsh-debug.desktop') continue
+        const fullPath = join(applicationsDir, entry.name)
+        if (seenDesktopFiles.has(fullPath)) continue
+        try {
+          const content = readFileSync(fullPath, 'utf8')
+          if (content.includes(LAUNCHER_MANAGED_MARKER) || /^\s*Exec=.*qaxbrowser-dsh-debug/mu.test(content)) {
+            seenDesktopFiles.add(fullPath)
+            managedDesktopFiles.push(fullPath)
+          }
+        } catch {
+          // Ignore unreadable desktop files.
+        }
+      }
+    } catch {
+      // Directory may not exist yet.
+    }
+  }
+
+  managedDesktopFiles.sort()
+  return {
+    integrated: !disabled && managedDesktopFiles.length > 0,
+    disabled,
+    disabledMarkerExists,
+    disabledByEnv,
+    managedDesktopFiles,
+    backupDir,
+  }
+}
+
 function formatCdpConnectHelp(baseUrl, cause) {
+  const port = Number(new URL(baseUrl).port || '9222')
   return [
     `Cannot connect to QiAnXin Browser CDP endpoint at ${baseUrl} (${cause instanceof Error ? cause.message : String(cause)}).`,
-    'Start QiAnXin Browser with local debugging enabled:',
+    'Start QiAnXin Browser with local debugging enabled on your real default profile:',
     '  qaxbrowser-dsh-debug',
-    'Or run:',
-    '  /usr/bin/qaxbrowser-safe-stable --remote-debugging-address=127.0.0.1 --remote-debugging-port=9222',
-    'Or call the browser_launch tool to start an isolated QiAnXin Browser instance automatically.',
+    'Or enable automatic local-CDP desktop shortcut integration for future launches:',
+    '  qaxbrowser-dsh-debug --enable-default',
+    'Or run directly:',
+    `  /usr/bin/qaxbrowser-safe-stable --remote-debugging-address=127.0.0.1 --remote-debugging-port=${port}`,
+    'Or call browser_launch to start your real default QiAnXin Browser profile.',
+  ].join('\n')
+}
+
+function formatRunningWithoutCdpError(baseUrl, runningInfo) {
+  const port = Number(new URL(baseUrl).port || '9222')
+  const pidText = runningInfo?.pids?.length ? ` (PID: ${runningInfo.pids.join(', ')})` : ''
+  const profileText = runningInfo?.profileDir ? ` [profile: ${runningInfo.profileDir}]` : ''
+  return [
+    `检测到奇安信浏览器已在运行${pidText}${profileText}，但未开启本机 CDP 调试接口（127.0.0.1:${port}）。`,
+    `QiAnXin Browser is already running${pidText}${profileText} without local CDP enabled at 127.0.0.1:${port}.`,
+    'Chrome 102 无法为已启动的浏览器进程动态开启调试端口；为避免弹出与你当前标签页/登录态割裂的空白新浏览器，已拒绝自动启动独立隔离窗口。',
+    'Chrome 102 cannot dynamically enable CDP on a running process. Refusing to silently launch a separate blank isolated browser.',
+    '',
+    '请先向用户确认以下任一操作（切勿在未经用户同意时强行重启或新开空白窗口）：',
+    '1. 【推荐 — 接管用户当前真实浏览器】请先提示用户保存未提交的表单内容，征得用户同意后调用 browser_launch({ restart: true })：将以优雅的 SIGTERM（绝不强制 SIGKILL）关闭现有奇安信浏览器，并使用真实默认配置加 --restore-last-session 重新启动，自动恢复全部标签页、Cookie 与内网登录态。',
+    '   (Recommended: Ask the user to confirm first, then call browser_launch({ restart: true }) to gracefully close via SIGTERM and relaunch their real default profile with --restore-last-session.)',
+    '2. 【仅当用户明确拒绝重启未保存页面时】才可调用 browser_launch({ isolated: true }) 启动独立 AI 浏览器窗口。',
+    '   (Only if the user explicitly declines restarting unsaved pages: call browser_launch({ isolated: true }).)',
+    '',
+    '永久免重启提示：通过已集成的桌面/开始菜单奇安信图标启动（或运行 `qaxbrowser-dsh-debug --enable-default`）后，后续正常启动都会自动开启仅本机 127.0.0.1 调试接口。若此前是从麒麟任务栏固定图标启动且仍指向 `/usr/share/applications/...`，请在任务栏取消固定并从开始菜单重新固定一次。',
+    '(Tip: Launching QiAnXin via the integrated desktop/menu shortcut or running `qaxbrowser-dsh-debug --enable-default` enables local CDP automatically. If launched from a UKUI taskbar pin still pointing to `/usr/share/applications/...`, unpin and re-pin it from the Start Menu once.)',
   ].join('\n')
 }
 
 async function fetchJson(url, options = {}) {
   const timeoutMs = options.timeoutMs ?? 5000
-  const response = await fetch(url, {
+  const fetchImpl = options.fetch ?? globalThis.fetch
+  const response = await fetchImpl(url, {
     method: options.method ?? 'GET',
     signal: AbortSignal.timeout(timeoutMs),
   })
@@ -91,8 +475,9 @@ async function fetchJson(url, options = {}) {
 
 /** Low-level Chrome DevTools Protocol 1.3 WebSocket client. */
 export class CdpSocket {
-  constructor(wsUrl) {
+  constructor(wsUrl, WebSocketImpl = globalThis.WebSocket) {
     this.wsUrl = wsUrl
+    this.WebSocketImpl = WebSocketImpl
     this.ws = null
     this.nextId = 0
     this.pending = new Map()
@@ -101,8 +486,10 @@ export class CdpSocket {
   }
 
   async connect(timeoutMs = 10000) {
-    if (this.ws && this.ws.readyState === WebSocket.OPEN) return
-    const ws = new WebSocket(this.wsUrl)
+    const WS = this.WebSocketImpl
+    const OPEN = WS.OPEN ?? 1
+    if (this.ws && this.ws.readyState === OPEN) return
+    const ws = new WS(this.wsUrl)
     this.ws = ws
     this.closed = false
     await new Promise((resolveOpen, rejectOpen) => {
@@ -184,7 +571,8 @@ export class CdpSocket {
   }
 
   async send(method, params = {}, timeoutMs = 20000) {
-    if (this.closed || !this.ws || this.ws.readyState !== WebSocket.OPEN) {
+    const OPEN = this.WebSocketImpl.OPEN ?? 1
+    if (this.closed || !this.ws || this.ws.readyState !== OPEN) {
       throw new Error(`CDP WebSocket is not open for ${method}`)
     }
     const id = ++this.nextId
@@ -504,40 +892,195 @@ const RESOLVE_ELEMENT_EXPR = `((query) => {
 /** Manages CDP connection, active tab tracking, JS dialogs, and tool execution. */
 export class QaxBrowserController {
   constructor(options = {}) {
-    this.cdpUrl = validateCdpUrl(options.cdpUrl ?? DEFAULT_CDP_URL)
+    // Snapshot env BEFORE mutating process.env for loopback proxy bypass so spawned
+    // QiAnXin Browser processes inherit the user's exact original proxy environment.
+    this.env = { ...(options.env ?? process.env) }
+    this.homeDir = options.homeDir ?? homedir()
+    const envExplicitCdpUrl = Boolean(this.env.DSH_QAX_CDP_URL?.trim())
+    const envPort = Number.parseInt(this.env.DSH_QAX_CDP_PORT ?? '9222', 10) || 9222
+    const envDefaultUrl = (this.env.DSH_QAX_CDP_URL ?? `http://127.0.0.1:${envPort}`).replace(/\/+$/u, '')
+    const allowRemote = this.env.DSH_QAX_ALLOW_REMOTE_CDP === '1'
+    if (!allowRemote && !options.fetch && !options.WebSocket && process.env.NODE_USE_ENV_PROXY === '1') {
+      ensureLoopbackNoProxy(process.env)
+    }
+    this.explicitCdpUrl = Boolean(options.explicitCdpUrl ?? envExplicitCdpUrl)
+    this.cdpUrl = validateCdpUrl(options.cdpUrl ?? envDefaultUrl, allowRemote)
+    this.activeCdpUrl = this.cdpUrl
+    this.discoveredVia = null
+    this.discoveredProfileDir = null
     this.activeTargetId = null
     this.pageSession = null
     this.pageTargetId = null
     this.pendingDialog = null
     this.consoleErrors = []
-    this.autoLaunch = options.autoLaunch ?? AUTO_LAUNCH
+    this.autoLaunch = options.autoLaunch ?? (this.env.DSH_QAX_AUTO_LAUNCH !== '0')
+    this.profileDirs = options.profileDirs
+    this.spawnImpl = options.spawn ?? defaultSpawn
+    this.fetchImpl = options.fetch ?? globalThis.fetch
+    this.WebSocketImpl = options.WebSocket ?? globalThis.WebSocket
+    this.killImpl = options.kill ?? process.kill
+    this.readProcStatusImpl = options.readProcStatus
+    this.isPidAliveImpl = options.isPidAlive ?? (pid => defaultIsPidAlive(pid, this.killImpl, { readProcStatus: this.readProcStatusImpl }))
+    this.readProcCmdlineImpl = options.readProcCmdline ?? defaultReadProcCmdline
+    this.listProcessesImpl = options.listProcesses
+    this.findBrowserExecutableImpl = options.findBrowserExecutable ?? (p => findBrowserExecutable(p, this.env))
+    this.detectRunningBrowserImpl = options.detectRunningBrowser ?? null
+    this.stopBrowserImpl = options.stopBrowser ?? null
+    this.launcherIntegrationImpl = options.inspectLauncherIntegrationStatus ?? null
+    this.pollIntervalMs = Math.max(Number(options.pollIntervalMs) || 250, 10)
+  }
+
+  getCandidateProfileDirs() {
+    return getCandidateProfileDirs({
+      env: this.env,
+      homeDir: this.homeDir,
+      profileDirs: this.profileDirs,
+    })
+  }
+
+  async detectRunningBrowser() {
+    if (this.detectRunningBrowserImpl) {
+      return this.detectRunningBrowserImpl()
+    }
+    return detectRunningBrowser({
+      env: this.env,
+      homeDir: this.homeDir,
+      profileDirs: this.profileDirs,
+      kill: this.killImpl,
+      isPidAlive: this.isPidAliveImpl,
+      readProcCmdline: this.readProcCmdlineImpl,
+      readProcStatus: this.readProcStatusImpl,
+      listProcesses: this.listProcessesImpl,
+    })
+  }
+
+  getLauncherIntegrationStatus() {
+    if (this.launcherIntegrationImpl) {
+      return this.launcherIntegrationImpl()
+    }
+    return inspectLauncherIntegrationStatus({
+      env: this.env,
+      homeDir: this.homeDir,
+    })
+  }
+
+  async getVersionAt(baseUrl, timeoutMs = 3000) {
+    return fetchJson(`${baseUrl}/json/version`, { timeoutMs, fetch: this.fetchImpl })
   }
 
   async getVersion() {
-    return fetchJson(`${this.cdpUrl}/json/version`, { timeoutMs: 3000 })
+    const resolved = await this.resolveActiveCdp()
+    return resolved.version
+  }
+
+  async discoverDevToolsActivePort() {
+    if (this.explicitCdpUrl) return null
+    for (const profileDir of this.getCandidateProfileDirs()) {
+      const info = readDevToolsActivePort(profileDir)
+      if (!info) continue
+      const candidateUrl = validateCdpUrl(info.cdpUrl)
+      try {
+        const version = await this.getVersionAt(candidateUrl, 1500)
+        if (!version || typeof version !== 'object' || !version.webSocketDebuggerUrl) continue
+        return {
+          cdpUrl: candidateUrl,
+          port: info.port,
+          wsPath: info.wsPath,
+          profileDir,
+          version,
+          discoveredVia: 'DevToolsActivePort',
+        }
+      } catch {
+        // Stale or unreachable DevToolsActivePort; keep scanning.
+      }
+    }
+    return null
+  }
+
+  async resolveActiveCdp() {
+    const candidates = []
+    if (this.activeCdpUrl && this.activeCdpUrl !== this.cdpUrl) {
+      candidates.push({ url: this.activeCdpUrl, via: this.discoveredVia ?? 'DevToolsActivePort', profileDir: this.discoveredProfileDir })
+    }
+    candidates.push({ url: this.cdpUrl, via: 'configured', profileDir: null })
+
+    let lastError
+    for (const candidate of candidates) {
+      try {
+        const version = await this.getVersionAt(candidate.url, 3000)
+        this.activeCdpUrl = candidate.url
+        this.discoveredVia = candidate.via
+        this.discoveredProfileDir = candidate.profileDir
+        return {
+          cdpUrl: candidate.url,
+          version,
+          discoveredVia: candidate.via,
+          profileDir: candidate.profileDir,
+        }
+      } catch (error) {
+        lastError = error
+      }
+    }
+
+    const discovered = await this.discoverDevToolsActivePort()
+    if (discovered) {
+      this.activeCdpUrl = discovered.cdpUrl
+      this.discoveredVia = discovered.discoveredVia
+      this.discoveredProfileDir = discovered.profileDir
+      return discovered
+    }
+
+    this.activeCdpUrl = this.cdpUrl
+    this.discoveredVia = null
+    this.discoveredProfileDir = null
+    throw lastError ?? new Error(`Cannot reach CDP at ${this.cdpUrl}`)
+  }
+
+  async ensureCdpConnected(options = {}) {
+    try {
+      return await this.resolveActiveCdp()
+    } catch (error) {
+      const running = await this.detectRunningBrowser()
+      if (running?.running) {
+        throw new Error(formatRunningWithoutCdpError(this.cdpUrl, running))
+      }
+      const allowAutoLaunch = options.autoLaunch ?? this.autoLaunch
+      if (allowAutoLaunch) {
+        await this.launch({ isolated: false, ...(options.url ? { url: options.url } : {}) })
+        return this.resolveActiveCdp()
+      }
+      throw new Error(formatCdpConnectHelp(this.cdpUrl, error))
+    }
   }
 
   async listPages() {
-    let list
+    let resolved
     try {
-      list = await fetchJson(`${this.cdpUrl}/json/list`, { timeoutMs: 5000 })
+      resolved = await this.resolveActiveCdp()
     } catch (error) {
       throw new Error(formatCdpConnectHelp(this.cdpUrl, error))
+    }
+    let list
+    try {
+      list = await fetchJson(`${resolved.cdpUrl}/json/list`, { timeoutMs: 5000, fetch: this.fetchImpl })
+    } catch (error) {
+      throw new Error(formatCdpConnectHelp(resolved.cdpUrl, error))
     }
     return list.filter(item => item.type === 'page')
   }
 
   async withBrowserSocket(fn) {
-    let version
+    let resolved
     try {
-      version = await this.getVersion()
+      resolved = await this.resolveActiveCdp()
     } catch (error) {
       throw new Error(formatCdpConnectHelp(this.cdpUrl, error))
     }
+    const { version } = resolved
     if (!version.webSocketDebuggerUrl) {
       throw new Error('Browser CDP endpoint did not return webSocketDebuggerUrl')
     }
-    const sock = new CdpSocket(version.webSocketDebuggerUrl)
+    const sock = new CdpSocket(version.webSocketDebuggerUrl, this.WebSocketImpl)
     await sock.connect(8000)
     try {
       return await fn(sock, version)
@@ -546,54 +1089,144 @@ export class QaxBrowserController {
     }
   }
 
-  async launch(args = {}) {
-    try {
-      const existing = await this.getVersion()
-      return {
-        alreadyRunning: true,
-        cdpUrl: this.cdpUrl,
-        browser: existing.Browser,
-        protocolVersion: existing['Protocol-Version'],
-      }
-    } catch {
-      // Not listening yet; launch a new browser process.
+  async defaultStopBrowser(runningInfo, options = {}) {
+    const pids = [...new Set((runningInfo?.pids ?? []).filter(pid => Number.isInteger(pid) && pid > 0 && pid !== process.pid))]
+    if (pids.length === 0) {
+      throw new Error('Cannot gracefully restart QiAnXin Browser: no main browser PID was identified. Please close QiAnXin Browser manually and retry.')
     }
 
-    const executable = findBrowserExecutable(args.executablePath)
-    const port = Number(new URL(this.cdpUrl).port || '9222')
-    const isolated = args.isolated !== false
+    // Strictly SIGTERM ONLY — NEVER SIGKILL (kill -9) so Chromium can flush profile/session state safely.
+    for (const pid of pids) {
+      try {
+        this.killImpl(pid, 'SIGTERM')
+      } catch (error) {
+        if (error?.code !== 'ESRCH') {
+          throw new Error(`Failed to send SIGTERM to QiAnXin Browser PID ${pid}: ${error instanceof Error ? error.message : String(error)}`)
+        }
+      }
+    }
+
+    const timeoutMs = Math.min(Math.max(Number(options.timeoutMs) || 10000, 100), 60000)
+    const deadline = Date.now() + timeoutMs
+    const lockDirsToCheck = [...new Set([
+      ...(runningInfo?.profileDir ? [runningInfo.profileDir] : []),
+      ...this.getCandidateProfileDirs(),
+    ])]
+
+    while (Date.now() < deadline) {
+      const anySignaledAlive = pids.some(pid => this.isPidAliveImpl(pid))
+      let lockStillHeld = false
+      if (!anySignaledAlive) {
+        for (const dir of lockDirsToCheck) {
+          const lock = inspectSingletonLock(dir, {
+            env: this.env,
+            homeDir: this.homeDir,
+            kill: this.killImpl,
+            isPidAlive: this.isPidAliveImpl,
+            readProcCmdline: this.readProcCmdlineImpl,
+            readProcStatus: this.readProcStatusImpl,
+          })
+          if (lock?.exists && (lock.alive || (lock.pid && pids.includes(lock.pid)))) {
+            lockStillHeld = true
+            break
+          }
+        }
+      }
+
+      if (!anySignaledAlive && !lockStillHeld) {
+        const stillRunning = await this.detectRunningBrowser()
+        if (!stillRunning?.running) {
+          return { stopped: true, pids, signal: 'SIGTERM' }
+        }
+      }
+      await delay(this.pollIntervalMs)
+    }
+
+    throw new Error(
+      `优雅关闭奇安信浏览器超时（已发送 SIGTERM 等待 ${timeoutMs}ms，进程或 SingletonLock 仍未释放，可能存在未保存页面确认弹窗）。`
+      + `为保护数据安全，绝不会执行强制 SIGKILL；请先手动确认并关闭奇安信浏览器窗口后再重试。`
+      + ` (Graceful SIGTERM shutdown timed out after ${timeoutMs}ms — possibly blocked by a page beforeunload dialog. Aborted without SIGKILL; please close/confirm QiAnXin Browser manually and retry.)`,
+    )
+  }
+
+  async launch(args = {}) {
+    try {
+      const existing = await this.resolveActiveCdp()
+      return {
+        alreadyRunning: true,
+        cdpUrl: existing.cdpUrl,
+        discoveredVia: existing.discoveredVia,
+        ...(existing.profileDir ? { profileDir: existing.profileDir } : {}),
+        browser: existing.version.Browser,
+        protocolVersion: existing.version['Protocol-Version'],
+      }
+    } catch {
+      // Not listening yet; check running browser state before launching.
+    }
+
+    const isolated = args.isolated === true
+    const restart = args.restart === true
     const userDataDir = args.userDataDir
       ? resolve(args.userDataDir)
       : isolated
-        ? join(homedir(), '.config', 'qaxbrowser-dsh-cdp')
+        ? getIsolatedProfileDir(this.homeDir, this.env)
         : undefined
+
+    let restarted = false
+    if (!userDataDir) {
+      const running = await this.detectRunningBrowser()
+      if (running?.running) {
+        if (!restart) {
+          throw new Error(formatRunningWithoutCdpError(this.cdpUrl, running))
+        }
+        const shutdownTimeoutMs = Number(args.shutdownTimeoutMs) || 10000
+        if (this.stopBrowserImpl) {
+          await this.stopBrowserImpl(running, { timeoutMs: shutdownTimeoutMs })
+        } else {
+          await this.defaultStopBrowser(running, { timeoutMs: shutdownTimeoutMs })
+        }
+        restarted = true
+      }
+    }
+
+    const executable = this.findBrowserExecutableImpl(args.executablePath)
+    const port = Number(new URL(this.cdpUrl).port || '9222')
     if (userDataDir) mkdirSync(userDataDir, { recursive: true })
 
+    // Security: always bind 127.0.0.1 only, and NEVER pass --remote-allow-origins=*.
     const launchArgs = [
       '--remote-debugging-address=127.0.0.1',
       `--remote-debugging-port=${port}`,
-      '--no-first-run',
-      '--no-default-browser-check',
     ]
-    if (userDataDir) launchArgs.push(`--user-data-dir=${userDataDir}`)
+    if (restarted) {
+      launchArgs.push('--restore-last-session')
+    }
+    if (userDataDir) {
+      launchArgs.push('--no-first-run', '--no-default-browser-check', `--user-data-dir=${userDataDir}`)
+    }
     if (args.url) launchArgs.push(args.url)
 
-    const child = spawn(executable, launchArgs, {
+    const child = this.spawnImpl(executable, launchArgs, {
       detached: true,
       stdio: 'ignore',
-      env: { ...process.env },
+      env: { ...this.env },
     })
-    child.unref()
+    child?.unref?.()
 
-    const timeoutMs = Math.min(Math.max(Number(args.timeoutMs) || 15000, 2000), 60000)
+    const timeoutMs = Math.min(Math.max(Number(args.timeoutMs) || 15000, 500), 60000)
     const deadline = Date.now() + timeoutMs
     let lastError
     while (Date.now() < deadline) {
       try {
-        const version = await this.getVersion()
+        const version = await this.getVersionAt(this.cdpUrl, 2000)
+        this.activeCdpUrl = this.cdpUrl
+        this.discoveredVia = 'configured'
+        this.discoveredProfileDir = userDataDir ?? null
         return {
           launched: true,
-          pid: child.pid,
+          restarted,
+          isolated: Boolean(userDataDir),
+          pid: child?.pid ?? null,
           executable,
           userDataDir: userDataDir ?? '(default browser profile)',
           cdpUrl: this.cdpUrl,
@@ -602,28 +1235,19 @@ export class QaxBrowserController {
         }
       } catch (error) {
         lastError = error
-        await delay(300)
+        await delay(this.pollIntervalMs)
       }
     }
     throw new Error(
-      `Launched ${executable} (pid ${child.pid}) but CDP did not listen on ${this.cdpUrl} within ${timeoutMs}ms. `
-      + `If another QiAnXin window is already running with the same profile, close it or pass isolated=true. `
+      `Launched ${executable} (pid ${child?.pid ?? 'unknown'}) but CDP did not listen on ${this.cdpUrl} within ${timeoutMs}ms. `
+      + `If another QiAnXin window is already running with the same profile, close it or ask the user to confirm browser_launch({ restart: true }). `
       + `Last error: ${lastError instanceof Error ? lastError.message : String(lastError)}`,
     )
   }
 
   async ensurePageSession(requestedTargetId) {
-    let pages
-    try {
-      pages = await this.listPages()
-    } catch (error) {
-      if (this.autoLaunch) {
-        await this.launch({ isolated: true })
-        pages = await this.listPages()
-      } else {
-        throw error
-      }
-    }
+    await this.ensureCdpConnected()
+    let pages = await this.listPages()
 
     if (pages.length === 0) {
       await this.openTab({ url: 'about:blank' })
@@ -650,7 +1274,7 @@ export class QaxBrowserController {
     }
 
     this.closePageSession()
-    const session = new CdpSocket(target.webSocketDebuggerUrl)
+    const session = new CdpSocket(target.webSocketDebuggerUrl, this.WebSocketImpl)
     await session.connect(10000)
     this.pageSession = session
     this.pageTargetId = target.id
@@ -701,43 +1325,54 @@ export class QaxBrowserController {
   }
 
   async status() {
-    let version
+    const launcherIntegration = this.getLauncherIntegrationStatus()
+    let resolved
     try {
-      version = await this.getVersion()
+      resolved = await this.resolveActiveCdp()
     } catch (error) {
-    return {
-      connected: false,
-      cdpUrl: this.cdpUrl,
-      autoLaunch: this.autoLaunch,
-      hint: formatCdpConnectHelp(this.cdpUrl, error),
-    }
+      const running = await this.detectRunningBrowser()
+      return {
+        connected: false,
+        cdpUrl: this.cdpUrl,
+        configuredCdpUrl: this.cdpUrl,
+        port: Number(new URL(this.cdpUrl).port || '9222'),
+        discoveredVia: null,
+        autoLaunch: this.autoLaunch,
+        runningWithoutCdp: Boolean(running?.running),
+        runningBrowser: {
+          running: Boolean(running?.running),
+          pids: running?.pids ?? [],
+          profileDir: running?.profileDir ?? null,
+        },
+        launcherIntegration,
+        hint: running?.running
+          ? formatRunningWithoutCdpError(this.cdpUrl, running)
+          : formatCdpConnectHelp(this.cdpUrl, error),
+      }
     }
     const pages = await this.listPages()
     return {
       connected: true,
-      cdpUrl: this.cdpUrl,
-      browser: version.Browser,
-      protocolVersion: version['Protocol-Version'],
-      userAgent: version['User-Agent'],
+      cdpUrl: resolved.cdpUrl,
+      configuredCdpUrl: this.cdpUrl,
+      port: Number(new URL(resolved.cdpUrl).port || '9222'),
+      discoveredVia: resolved.discoveredVia,
+      ...(resolved.profileDir ? { profileDir: resolved.profileDir } : {}),
+      browser: resolved.version.Browser,
+      protocolVersion: resolved.version['Protocol-Version'],
+      userAgent: resolved.version['User-Agent'],
       activeTargetId: this.activeTargetId,
       tabCount: pages.length,
       pendingDialog: this.pendingDialog,
       recentConsoleErrors: this.consoleErrors.slice(-10),
+      runningWithoutCdp: false,
+      launcherIntegration,
     }
   }
 
   async listTabs() {
-    let pages
-    try {
-      pages = await this.listPages()
-    } catch (error) {
-      if (this.autoLaunch) {
-        await this.launch({ isolated: true })
-        pages = await this.listPages()
-      } else {
-        throw error
-      }
-    }
+    await this.ensureCdpConnected()
+    const pages = await this.listPages()
     return {
       activeTargetId: this.activeTargetId,
       tabs: pages.map((page, index) => ({
@@ -752,24 +1387,34 @@ export class QaxBrowserController {
 
   async openTab(args = {}) {
     const url = args.url || 'about:blank'
-    let targetId
+    let connected = false
     try {
-      targetId = await this.withBrowserSocket(async (sock) => {
-        const result = await sock.send('Target.createTarget', { url })
-        return result.targetId
-      })
+      await this.resolveActiveCdp()
+      connected = true
     } catch (error) {
-      if (args.autoLaunch || this.autoLaunch) {
-        await this.launch({ isolated: true, url })
+      const running = await this.detectRunningBrowser()
+      if (running?.running) {
+        throw new Error(formatRunningWithoutCdpError(this.cdpUrl, running))
+      }
+      const allowAutoLaunch = args.autoLaunch ?? this.autoLaunch
+      if (allowAutoLaunch) {
+        await this.launch({ isolated: false, url })
         const pages = await this.listPages()
         const newest = pages[pages.length - 1]
         if (newest) {
           this.activeTargetId = newest.id
           return { targetId: newest.id, url: newest.url, title: newest.title }
         }
+        return { targetId: null, url, title: '' }
       }
-      throw error
+      throw new Error(formatCdpConnectHelp(this.cdpUrl, error))
     }
+
+    if (!connected) throw new Error(formatCdpConnectHelp(this.cdpUrl, 'CDP unavailable'))
+    const targetId = await this.withBrowserSocket(async (sock) => {
+      const result = await sock.send('Target.createTarget', { url })
+      return result.targetId
+    })
     await this.withBrowserSocket(async (sock) => {
       await sock.send('Target.activateTarget', { targetId }).catch(() => {})
     })
@@ -1121,20 +1766,22 @@ export class QaxBrowserController {
 export const TOOLS = [
   {
     name: 'browser_status',
-    description: 'Check connection to QiAnXin Browser (CDP 1.3), browser version, active tab, pending JS dialog, and recent console errors.',
+    description: 'Check connection to QiAnXin Browser (CDP 1.3), discovered port/endpoint, whether QiAnXin is already running without CDP (PIDs/profile), launcher shortcut integration status, active tab, pending JS dialog, and recent console errors.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
   {
     name: 'browser_launch',
-    description: 'Launch QiAnXin Browser with local debugging enabled on 127.0.0.1 if not already running. Defaults to an isolated profile so it does not collide with an open browser window.',
+    description: 'Launch QiAnXin Browser with local-only CDP debugging (127.0.0.1) using the user\'s REAL default profile by default (isolated=false). If QiAnXin Browser is already running without CDP, refuses to silently launch a blank isolated window: you MUST ask the user for explicit confirmation before setting restart=true (graceful SIGTERM shutdown + --restore-last-session relaunch on the real default profile), or only pass isolated=true if the user explicitly requests a separate window.',
     inputSchema: {
       type: 'object',
       properties: {
         url: { type: 'string', description: 'Optional initial URL to open.' },
-        isolated: { type: 'boolean', description: 'Use dedicated ~/.config/qaxbrowser-dsh-cdp profile (default true). Set false to use default profile when no other instance is running.' },
+        isolated: { type: 'boolean', description: 'Use a separate isolated ~/.config/qaxbrowser-dsh-cdp profile (default false, which uses the user\'s real default QiAnXin profile). Only set true if the user explicitly asks for a separate browser window.' },
+        restart: { type: 'boolean', description: 'Gracefully close an already-running non-CDP QiAnXin Browser (SIGTERM only, never SIGKILL) and relaunch the real default profile with --restore-last-session (default false). IMPORTANT: Ask the user for explicit confirmation BEFORE calling with restart=true so they can save unsaved form inputs.' },
         executablePath: { type: 'string', description: 'Optional override path to browser executable.' },
         userDataDir: { type: 'string', description: 'Optional explicit Chromium user data directory.' },
-        timeoutMs: { type: 'number', description: 'Wait timeout in ms (default 15000).' },
+        timeoutMs: { type: 'number', description: 'CDP readiness wait timeout in ms (default 15000).' },
+        shutdownTimeoutMs: { type: 'number', description: 'Graceful SIGTERM shutdown wait timeout in ms when restart=true (default 10000).' },
       },
       additionalProperties: false,
     },
@@ -1428,7 +2075,7 @@ export function createMessageHandler(controller) {
             protocolVersion,
             capabilities: { tools: {} },
             serverInfo: { name: SERVER_NAME, version: SERVER_VERSION },
-            instructions: 'Controls the local QiAnXin Browser (Chrome 102 / CDP 1.3). Call browser_list_tabs or browser_snapshot first to inspect open intranet pages and obtain element refs (e1, e2, ...). If QiAnXin is not listening on 127.0.0.1:9222, ask the user to run qaxbrowser-dsh-debug or call browser_launch.',
+            instructions: 'Controls the user\'s local QiAnXin Browser (Chrome 102 / CDP 1.3) on their real default profile. Call browser_status, browser_list_tabs, or browser_snapshot first to inspect open intranet pages and obtain element refs (e1, e2, ...). If QiAnXin Browser is already running without local CDP enabled, NEVER silently open an isolated blank browser: inform the user and ask for explicit confirmation before calling browser_launch({ restart: true }) (graceful SIGTERM + --restore-last-session to restore tabs and login state), or only use browser_launch({ isolated: true }) if the user explicitly declines restarting and asks for a separate window.',
           },
         }
       }
@@ -1471,7 +2118,9 @@ export function createMessageHandler(controller) {
 }
 
 export function startStdioServer(options = {}) {
-  const controller = new QaxBrowserController(options)
+  const originalEnv = options.env ? { ...options.env } : { ...process.env }
+  ensureLoopbackNoProxy(process.env)
+  const controller = new QaxBrowserController({ ...options, env: originalEnv })
   const handle = createMessageHandler(controller)
   const input = options.input ?? process.stdin
   const output = options.output ?? process.stdout
@@ -1499,7 +2148,9 @@ export function startStdioServer(options = {}) {
   const shutdown = () => {
     controller.closePageSession()
   }
-  rl.on('close', shutdown)
+  rl.on('close', () => {
+    queue = queue.finally(shutdown)
+  })
   process.on('SIGINT', () => { shutdown(); process.exit(0) })
   process.on('SIGTERM', () => { shutdown(); process.exit(0) })
   return { controller, rl }

@@ -19,15 +19,25 @@ fi
 if [[ "${DSH_ENABLE_GPU:-0}" != 1 ]]; then
   set -- --disable-gpu --disable-accelerated-video-decode "$@"
 fi
+BUNDLED_NODE="$DIR/resources/runtime/primary-runtime/dependencies/node/bin/node"
 # Seed the bundled offline QiAnXin Chrome-102 CDP MCP once per Desktop profile.
 if [[ "${DSH_KYLIN_SKIP_QAX_SEED:-0}" != 1 && -f "$DIR/resources/qaxbrowser-mcp/seed-qaxbrowser-mcp.mjs" ]]; then
   QAX_MCP_CMD="$DIR/resources/qaxbrowser-mcp/dsh-qaxbrowser-mcp.sh"
   if [[ -x /usr/bin/dsh-qaxbrowser-mcp ]]; then
     QAX_MCP_CMD=/usr/bin/dsh-qaxbrowser-mcp
   fi
-  BUNDLED_NODE="$DIR/resources/runtime/primary-runtime/dependencies/node/bin/node"
   if [[ -x "$BUNDLED_NODE" ]]; then
     "$BUNDLED_NODE" "$DIR/resources/qaxbrowser-mcp/seed-qaxbrowser-mcp.mjs" "$QAX_MCP_CMD" || true
+  fi
+fi
+# Integrate user-level QiAnXin Browser shortcuts (reversible; never touches /usr/share/applications).
+if [[ "${DSH_QAX_INTEGRATE_LAUNCHER:-1}" != 0 && -f "$DIR/resources/qaxbrowser-mcp/integrate-qaxbrowser-launcher.mjs" ]]; then
+  QAX_LAUNCHER_CMD="$DIR/resources/qaxbrowser-mcp/launch-qaxbrowser-debug.sh"
+  if [[ -x /usr/bin/qaxbrowser-dsh-debug ]]; then
+    QAX_LAUNCHER_CMD=/usr/bin/qaxbrowser-dsh-debug
+  fi
+  if [[ -x "$BUNDLED_NODE" ]]; then
+    "$BUNDLED_NODE" "$DIR/resources/qaxbrowser-mcp/integrate-qaxbrowser-launcher.mjs" --auto --wrapper "$QAX_LAUNCHER_CMD" >/dev/null || true
   fi
 fi
 # Keep sandboxing by default; explicit target-machine override is preserved.

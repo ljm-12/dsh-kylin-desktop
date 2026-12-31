@@ -16,7 +16,7 @@
 * **WebSocket 空帧兼容**：麒麟 V10 SP1 在发送空 Ping 的 `[header, empty]` `writev` 时会报 `EFAULT / write`。当打包的 `ws`（`8.21.3`）未包含上游空帧修复时，`scripts/patch-packaged-websocket.mjs` 省略零长度载荷 iovec 并保持线缆字节完全一致，改动记录在 `BUILD-INFO.json` 与 `RUNTIME-PATCH.diff` 中。
 * **跟随官方 Linux 交互 + 麒麟进程树清理**：跟随 `0.4.0-rc.2` 官方行为（`frame: false` 自绘 40px 标题栏 `−` / `□` / `×`，点击 `×` 最小化到托盘或任务栏，`Alt+F4` 退出，Electron 版本沿用上游锁定的 `44.11.5`），并在 `finishQuit()` 完成官方 Host/存储收尾后由 `KylinProcessTree` 清理残留的脱离式工作进程（含 PID 复用防护）。
 
-* **奇安信可信浏览器零配置离线控制（Chrome 102 / CDP 1.3 MCP）**：安装包内置零第三方依赖的离线 MCP 服务（`/usr/bin/dsh-qaxbrowser-mcp`），首次启动自动注册到桌面配置并默认支持自动拉起奇安信浏览器；同时在系统菜单安装 **「奇安信浏览器（AI 联动）」** 快捷入口（`/usr/bin/qaxbrowser-dsh-debug`），无需浏览器扩展、不修改官方核心源码，兼容 `Chrome/102.0.5005.200` 及更高内核。详细说明见 [build/qaxbrowser-mcp/README.zh.md](build/qaxbrowser-mcp/README.zh.md)。
+* **奇安信可信浏览器零配置离线控制（Chrome 102 / CDP 1.3 MCP）**：安装包内置零第三方依赖的离线 MCP 服务（`/usr/bin/dsh-qaxbrowser-mcp`），首次启动自动注册到桌面配置并直接接管用户的**日常默认奇安信浏览器配置**（保留已有书签、Cookie、内网 OA/SSO 登录态与国密证书，不静默弹出空白隔离浏览器）。桌面端启动时自动执行可逆的用户级快捷方式联动（仅影子覆盖 `~/.local/share/applications/` 并备份更新桌面快捷方式，永不改动 `/usr/bin` 或 `/usr/share/applications`，可随时通过 `qaxbrowser-dsh-debug --restore-default` 一键还原或设置 `DSH_QAX_INTEGRATE_LAUNCHER=0` 停用），并提供开始菜单入口 **「奇安信浏览器（AI 联动）」**（`/usr/bin/qaxbrowser-dsh-debug`，支持优雅 `SIGTERM` 重启 `--restart-with-cdp` 与显式隔离 `--isolated`）。调试端口仅绑定本机回环 `127.0.0.1:9222`（绝不启用 `--remote-allow-origins=*`，适用于单用户工作站；如 UKUI 任务栏旧固定图标直接指向系统 `/usr/share/applications/` 路径，取消固定并从开始菜单重新固定一次即可），无需浏览器扩展、不修改官方核心源码。详细说明见 [build/qaxbrowser-mcp/README.zh.md](build/qaxbrowser-mcp/README.zh.md)。
 
 ## 公共代理 CA 注入
 
