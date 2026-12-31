@@ -12,7 +12,7 @@ import {
   readSharpElectronArm64Config,
 } from '../scripts/patch-official-desktop.mjs'
 
-test('Linux ARM64 extension matches pinned official 0.4.0-rc.1 source and is idempotent',
+test('Linux ARM64 extension matches pinned official 0.4.0-rc.2 source and is idempotent',
   { skip: !process.env.DSH_TEST_SOURCE }, async () => {
     const root = mkdtempSync(join(tmpdir(), 'dsh-official-adapter-test-'))
     try {

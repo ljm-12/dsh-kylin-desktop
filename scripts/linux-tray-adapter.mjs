@@ -1,5 +1,5 @@
 // Exact Kylin Linux quit-cleanup hook against the pinned official desktop main process.
-// Official 0.4.0-rc.1 already provides Linux tray, taskbar icon, custom caption, and close behavior;
+// Official 0.4.0-rc.2 already provides Linux tray, taskbar icon, custom caption, and close behavior;
 // Kylin adds only post-Host detached worker cleanup with PID-reuse protection.
 export const linuxTrayReplacements = [
   [

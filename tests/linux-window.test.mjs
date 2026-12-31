@@ -12,7 +12,7 @@ const source = file => {
   return file === 'main.ts' ? patchLinuxTray(original) : original
 }
 
-test('official 0.4.0-rc.1 Linux primary window is frameless with custom caption; dialogs keep their frame', options, () => {
+test('official 0.4.0-rc.2 Linux primary window is frameless with custom caption; dialogs keep their frame', options, () => {
   const main = source('main.ts')
   const start = main.indexOf('  const window = new BrowserWindow({')
   const create = stripTypeScriptTypes(main.slice(start, main.indexOf('\n  window.webContents.setWindowOpenHandler', start)))

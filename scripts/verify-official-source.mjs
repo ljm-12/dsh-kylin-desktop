@@ -5,8 +5,8 @@ import { pathToFileURL } from 'node:url'
 import { readFileSync } from 'node:fs'
 import { patchLinuxTray } from './linux-tray-adapter.mjs'
 
-export const officialTag = 'dsh-v0.4.0-rc.1'
-export const officialCommit = 'a27af8b2726eccfcbdbffc1c79b5100248bb81bc'
+export const officialTag = 'dsh-v0.4.0-rc.2'
+export const officialCommit = '29eacede0b60be1d4943f53ab40854d55a207ffd'
 export const allowedFiles = new Set([
   'apps/desktop/scripts/desktop-build-paths.mjs',
   'apps/desktop/scripts/desktop-build-paths.d.mts',

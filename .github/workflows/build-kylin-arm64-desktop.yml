@@ -3,11 +3,11 @@ on:
   workflow_dispatch:
     inputs:
       dsh_ref:
-        description: Exact official dsh-v tag (adapter tested with dsh-v0.4.0-rc.1)
+        description: Exact official dsh-v tag (adapter tested with dsh-v0.4.0-rc.2)
         required: true
-        default: dsh-v0.4.0-rc.1
+        default: dsh-v0.4.0-rc.2
         type: choice
-        options: [dsh-v0.4.0-rc.1]
+        options: [dsh-v0.4.0-rc.2]
 permissions:
   contents: read
 concurrency:
